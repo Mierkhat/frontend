@@ -31,29 +31,91 @@ export const bundles = knownDeployments.filter(
 export const reader = new rpc.Server("https://soroban-testnet.stellar.org", {
   timeout: 12000,
 });
+const SAFE_CODE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const SAFE_COPY_KEY = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/;
+
+function isTimeout(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  );
+}
+
+function unavailable(code = "Unavailable"): MierkhatError {
+  return new MierkhatError(code, "service.unavailable", true);
+}
+
+function safeCode(value: unknown): string {
+  return typeof value === "string" && SAFE_CODE.test(value)
+    ? value
+    : "Unavailable";
+}
+
+function safeCopyKey(value: unknown): string {
+  return typeof value === "string" &&
+    value.length <= 64 &&
+    SAFE_COPY_KEY.test(value)
+    ? value
+    : "service.unavailable";
+}
+
 export async function request<T>(
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
 ): Promise<T> {
-  const r = await fetch("/v1" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(45000),
-  });
+  let r: Response;
+  try {
+    r = await fetch("/v1" + path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (error) {
+    // A timeout or a dropped connection says nothing safe about the
+    // server, so I keep the original message out of the error state.
+    throw unavailable(isTimeout(error) ? "Timeout" : "Unavailable");
+  }
   if (!r.ok) {
-    let e: { code?: string; copyKey?: string; retryable?: boolean } = {};
+    let parsed: unknown;
     try {
-      e = await r.json();
-    } catch {}
+      parsed = await r.json();
+    } catch (error) {
+      if (isTimeout(error)) throw unavailable("Timeout");
+      parsed = undefined;
+    }
+    const e: Record<string, unknown> =
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
     throw new MierkhatError(
-      e.code ?? "Unavailable",
-      r.status === 402 ? "service.host_paused" : r.status === 429 ? "service.rate_limited" : e.copyKey ?? "service.unavailable",
-      e.retryable === true || r.status >= 500 || r.status === 429,
+      r.status === 408 ? "Timeout" : safeCode(e.code),
+      r.status === 402
+        ? "service.host_paused"
+        : r.status === 429
+          ? "service.rate_limited"
+          : r.status === 408
+            ? "service.unavailable"
+            : safeCopyKey(e.copyKey),
+      e.retryable === true ||
+        r.status >= 500 ||
+        r.status === 429 ||
+        r.status === 408,
     );
   }
-  return r.json() as Promise<T>;
+  let data: unknown;
+  try {
+    data = await r.json();
+  } catch (error) {
+    // A paused host can answer 200 with an HTML page, and a cut-off
+    // body is just as unusable. Both read as unavailable here.
+    throw unavailable(isTimeout(error) ? "Timeout" : "Unavailable");
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw unavailable();
+  }
+  return data as T;
 }
 export const api = {
   readiness: (owner: string, epoch: string) =>
