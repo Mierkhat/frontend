@@ -87,6 +87,7 @@ summary {
   cursor: pointer;
 }
 button:disabled,
+button[aria-disabled="true"],
 input:disabled,
 select:disabled {
   cursor: not-allowed;

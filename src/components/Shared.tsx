@@ -55,9 +55,16 @@ export function ErrorNotice({
     </div>
   );
 }
-export function Busy({ label }: { label?: string } = {}) {
+export function Busy({
+  label,
+  announce = true,
+}: { label?: string; announce?: boolean } = {}) {
   return (
-    <span className="busy" role="status">
+    <span
+      className="busy"
+      role={announce ? "status" : undefined}
+      aria-hidden={announce ? undefined : true}
+    >
       <LoaderCircle {...icon} />
       {label ?? t("common.checking")}
     </span>
