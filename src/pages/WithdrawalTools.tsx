@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   MierkhatError,
   accountSchema,
@@ -97,13 +97,52 @@ export function Alerts() {
     [busy, setBusy] = useState(true),
     [permission, setPermission] = useState(false),
     [permissionBusy, setPermissionBusy] = useState(false),
-    [actions, setActions] = useState<Set<string>>(new Set());
+    [actions, setActions] = useState<Set<string>>(new Set()),
+    [announcement, setAnnouncement] = useState("");
   const notified = useRef(new Set<string>()), mounted = useRef(true),
     generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>());
-  async function refresh() {
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const queuedFocus = useRef<HTMLButtonElement | undefined>(undefined);
+  const pendingFocus = useRef<HTMLButtonElement | undefined>(undefined);
+  function focusIfOrphaned(target?: HTMLButtonElement) {
+    if (!target) return;
+    if (document.contains(target)) {
+      // The row has not re-rendered yet; check again after it does.
+      pendingFocus.current = target;
+      return;
+    }
+    const active = document.activeElement;
+    if (!active || active === document.body || !document.contains(active))
+      refreshButton.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target || document.contains(target)) return;
+    pendingFocus.current = undefined;
+    focusIfOrphaned(target);
+  }, [rows]);
+  const announcementId = useId();
+  function announceSummary(
+    loaded: { access: WatchAccess; state?: WatchState; error?: unknown }[],
+    mode: "refreshed" | "updated",
+  ) {
+    // Counts only: no watch ids, access keys, thresholds or dates are
+    // announced, and the summary never asks the user to sign anything.
+    setAnnouncement(
+      t(mode === "updated" ? "watch.announce_updated" : "watch.announce_refreshed", {
+        total: loaded.length,
+        met: loaded.filter((r) => r.state?.watch.observation?.state === "met").length,
+        unavailable: loaded.filter(
+          (r) => r.error || r.state?.watch.observation?.state === "unknown",
+        ).length,
+      }),
+    );
+  }
+  async function refresh(mode?: "refreshed" | "updated") {
     if (readFlight.current || actionFlight.current.size) return;
     readFlight.current = true;
     const g = ++generation.current;
+    if (mode) setAnnouncement("");
     setBusy(true);
     try {
       const loaded = await Promise.all(readWatchAccess().map(async a => {
@@ -112,6 +151,9 @@ export function Alerts() {
       }));
       if (!mounted.current || g !== generation.current) return;
       setRows(loaded); setError(undefined);
+      // Background and first reads stay silent. Only a refresh or action
+      // the user started gets one bounded announcement, when it finishes.
+      if (mode) announceSummary(loaded, mode);
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         for (const r of loaded) for (const n of r.state?.notifications ?? []) {
           if (!n.seen_at && !notified.current.has(n.id)) {
@@ -124,7 +166,12 @@ export function Alerts() {
     finally {
       readFlight.current = false;
       if (mounted.current && g === generation.current) setBusy(false);
-      if (mounted.current && queuedRefresh.current && !actionFlight.current.size) { queuedRefresh.current = false; void refresh(); }
+      if (mounted.current && queuedRefresh.current && !actionFlight.current.size) {
+        queuedRefresh.current = false;
+        const target = queuedFocus.current;
+        queuedFocus.current = undefined;
+        void refresh("updated").then(() => focusIfOrphaned(target));
+      }
     }
   }
   useEffect(() => {
@@ -132,7 +179,7 @@ export function Alerts() {
     const timer = setInterval(() => void refresh(), 30000);
     return () => { mounted.current = false; generation.current++; clearInterval(timer); };
   }, []);
-  async function action(a: WatchAccess, op: string, body: unknown = {}) {
+  async function action(a: WatchAccess, op: string, body: unknown = {}, target?: HTMLButtonElement) {
     if (actionFlight.current.has(a.id)) return;
     actionFlight.current.add(a.id); generation.current++;
     setActions(new Set(actionFlight.current)); setError(undefined);
@@ -149,8 +196,13 @@ export function Alerts() {
         setActions(new Set(actionFlight.current)); setBusy(false);
         // Wait for any invalidated read before publishing a refreshed list.
         if (completed) {
-          if (readFlight.current) queuedRefresh.current = true;
-          else await refresh();
+          if (readFlight.current) {
+            queuedRefresh.current = true;
+            queuedFocus.current = target;
+          } else await refresh("updated");
+          // Seen/remove controls leave the page with their row. If focus
+          // was on that control, land it on Refresh instead of losing it.
+          focusIfOrphaned(target);
         }
       }
     }
@@ -173,20 +225,22 @@ export function Alerts() {
     );
   }
   return (
-    <main id="main" className="wrap standard-page tools-page">
+    <main id="main" className="wrap standard-page tools-page" aria-busy={busy || actions.size > 0}>
       <PageHeading title={t("watch.heading")} intro={t("watch.intro")} />
       <p>{t("watch.note")}</p>
       <div className="tool-actions">
         <button
+          ref={refreshButton}
           className="button secondary small"
-          disabled={busy || actions.size > 0}
-          onClick={() => void refresh()}
+          aria-disabled={busy || actions.size > 0 || undefined}
+          aria-describedby={announcementId}
+          onClick={() => void refresh("refreshed")}
         >
           {t("watch.refresh")}
         </button>
         <button
           className="text-button"
-          disabled={permissionBusy}
+          aria-disabled={permissionBusy || undefined}
           onClick={() => void enableNotifications()}
         >
           {t("watch.permission")}
@@ -195,8 +249,17 @@ export function Alerts() {
       <p className="fine-print">
         {t(permission ? "watch.notification_failed" : "watch.permission_note")}
       </p>
+      <div
+        id={announcementId}
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </div>
       <ErrorNotice error={error} />
-      {busy && !rows.length && <Busy label={t("watch.loading")} />}
+      {busy && !rows.length && <Busy label={t("watch.loading")} announce={false} />}
       {!rows.length && !busy && !error && <div className="empty-state"><p>{t("watch.empty")}</p>
         <a className="button secondary" href="/withdrawals">{t("readiness.check")}</a></div>}
       {rows.map(({ access, state, error }) => {
@@ -208,7 +271,7 @@ export function Alerts() {
                 ?.decimals;
         return (
           <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id)}>
-            {actions.has(access.id) && <Busy label={t("watch.updating")} />}
+            {actions.has(access.id) && <Busy label={t("watch.updating")} announce={false} />}
             <h2>{b ? b.vaultName : t("watch.load_failed")}</h2>
             <ErrorNotice error={error} />
             {state && (
@@ -248,15 +311,15 @@ export function Alerts() {
                 )}
                 <button
                   className="button small"
-                  disabled={actions.has(access.id)}
-                  onClick={() => review(state.watch)}
+                  aria-disabled={actions.has(access.id) || undefined}
+                  onClick={() => { if (!actions.has(access.id)) review(state.watch); }}
                 >
                   {t("watch.open")}
                 </button>
                 <button
                   className="text-button"
-                  disabled={actions.has(access.id)}
-                  onClick={() => void action(access, "rearm")}
+                  aria-disabled={actions.has(access.id) || undefined}
+                  onClick={(e) => void action(access, "rearm", {}, e.currentTarget)}
                 >
                   {t("watch.rearm")}
                 </button>
@@ -269,9 +332,9 @@ export function Alerts() {
                     {!n.seen_at && (
                       <button
                         className="text-button"
-                        disabled={actions.has(access.id)}
-                        onClick={() =>
-                          void action(access, "seen", { notification: n.id })
+                        aria-disabled={actions.has(access.id) || undefined}
+                        onClick={(e) =>
+                          void action(access, "seen", { notification: n.id }, e.currentTarget)
                         }
                       >
                         {t("watch.seen")}
@@ -283,8 +346,8 @@ export function Alerts() {
             )}
             <button
               className="text-button"
-              disabled={actions.has(access.id)}
-              onClick={() => void action(access, "remove")}
+              aria-disabled={actions.has(access.id) || undefined}
+              onClick={(e) => void action(access, "remove", {}, e.currentTarget)}
             >
               {t("watch.remove")}
             </button>

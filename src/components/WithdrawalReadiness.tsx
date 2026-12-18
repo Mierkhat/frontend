@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   formatAmount,
   type DeploymentBundle,
@@ -21,11 +21,15 @@ export function WithdrawalReadiness({
 }) {
   const [result, setResult] = useState<Result>(),
     [busy, setBusy] = useState(false),
+    [announcement, setAnnouncement] = useState(""),
     [error, setError] = useState<unknown>();
-  const generation = useRef(0);
+  const generation = useRef(0), checking = useRef(false);
+  const announcementId = useId(), resultId = useId();
   useEffect(() => {
     generation.current++;
+    checking.current = false;
     setResult(undefined);
+    setAnnouncement("");
     setError(undefined);
     setBusy(false);
     if (autoCheck) void check();
@@ -34,39 +38,76 @@ export function WithdrawalReadiness({
     };
   }, [owner, bundle.epoch]);
   async function check() {
+    if (checking.current) return;
+    checking.current = true;
     const g = ++generation.current;
     setBusy(true);
+    setAnnouncement("");
     setError(undefined);
     try {
       const r = await api.readiness(owner, bundle.epoch);
-      if (g === generation.current) setResult(r);
+      if (g === generation.current) {
+        setResult(r);
+        // One bounded summary for the finished check only. Amounts, the
+        // account and watch details stay in the result for the user to
+        // inspect when they choose; nothing here asks for a signature.
+        const summary = t(("readiness." + r.status) as "readiness.full");
+        const detail =
+          r.status === "unknown"
+            ? t("readiness.unavailable")
+            : r.status === "blocked"
+              ? t("readiness.no_candidate")
+              : r.status === "setup"
+                ? t(
+                    r.reason === "AccountUnfunded"
+                      ? "readiness.unfunded"
+                      : "readiness.trust",
+                  )
+                : "";
+        setAnnouncement(detail ? summary + " " + detail : summary);
+      }
     } catch (e) {
       if (g === generation.current) {
+        // ErrorNotice already alerts once; do not announce it twice.
         setError(e);
         setResult(undefined);
       }
     } finally {
-      if (g === generation.current) setBusy(false);
+      if (g === generation.current) {
+        checking.current = false;
+        setBusy(false);
+      }
     }
   }
   const token = bundle.tokens.find(
     (t) => t.address === bundle.profile.settlement,
   )!;
   return (
-    <section className="withdrawal-readiness tool-panel">
+    <section className="withdrawal-readiness tool-panel" aria-busy={busy}>
       <h2>{t("readiness.heading")}</h2>
       <p>{t("readiness.coverage")}</p>
       <button
         className="button secondary small"
-        disabled={busy}
+        aria-disabled={busy || undefined}
+        aria-describedby={announcementId}
+        aria-controls={result ? resultId : undefined}
         onClick={() => void check()}
       >
         {t(result ? "readiness.refresh" : "readiness.check")}
       </button>
-      {busy && <Busy label={t("readiness.check")} />}
+      {busy && <Busy label={t("readiness.check")} announce={false} />}
+      <div
+        id={announcementId}
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </div>
       <ErrorNotice error={error} />
       {result && (
-        <div className="readiness-result" aria-live="polite">
+        <div className="readiness-result" id={resultId}>
           <h3>{t(("readiness." + result.status) as "readiness.full")}</h3>
           {result.observedLedger > 0 && (
             <small>

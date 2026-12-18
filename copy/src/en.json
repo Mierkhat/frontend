@@ -567,6 +567,8 @@
   "watch.loading": "Loading your saved alerts",
   "watch.saving": "Saving this alert",
   "watch.updating": "Updating this alert",
+  "watch.announce_refreshed": "Alerts refreshed: {total} saved, {met} met, {unavailable} could not be checked.",
+  "watch.announce_updated": "Alert updated: {total} saved, {met} met, {unavailable} could not be checked.",
   "watch.notification_failed": "Browser notifications could not be enabled. Your alerts remain available on this page.",
   "embed.retry": "Retry this signed transaction",
   "embed.freshness": "Review freshness is checked again before the wallet opens. Refresh to check the amounts and fee again.",
