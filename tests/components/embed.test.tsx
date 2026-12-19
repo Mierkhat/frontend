@@ -73,3 +73,130 @@ it("keeps a terminal receipt when the original submit callback later rejects",as
   expect(host.textContent).toContain(t("success.heading"));
   expect(button(t("embed.retry"))).toBeUndefined();
 });
+<<<<<<< HEAD
+=======
+it("shows a neutral configuration message when the deployment profile is untrusted",async()=>{
+  const p=properties(), sign=vi.spyOn(ExitController.prototype,"signExit");
+  const untrusted={...bundle,profileHash:bundle.profileHash.slice(0,-1)+(bundle.profileHash.endsWith("0")?"1":"0")};
+  await act(()=>root.render(createElement(MierkhatReview,{...p,deployment:untrusted})));
+  expect(host.textContent).toContain(t("embed.unsupported_deployment_heading"));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t("embed.unsupported_deployment"));
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(p.onStatus).toHaveBeenCalledWith("unavailable");
+  expect(p.prepare).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+});
+it("lets the host set the recovery heading without changing status or verified amounts",async()=>{
+  const p=properties();
+  vi.spyOn(ExitController.prototype,"signExit").mockResolvedValue(attempt);
+  vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw Error("blocked");});
+  const expected=formatAmount(attempt.review.expectedReceiveRaw, settlement.decimals);
+  await prepared(p,{recoveryHeading:"Keep my receipt"});
+  const statusBefore=host.querySelector('[role="status"]')!.textContent;
+  expect(host.textContent).toContain(expected);
+  await act(async()=>button(t("action.sign")).click());
+  expect(host.querySelector("h3")!.textContent).toBe("Keep my receipt");
+  expect(host.querySelector('[role="status"]')!.textContent).toBe(statusBefore);
+  expect(vi.mocked(p.onStatus).mock.calls.at(-1)?.[0]).toBe("review");
+  expect(host.textContent).toContain(expected);
+  expect(p.submit).not.toHaveBeenCalled();
+});
+it("does not submit or expose a signed payload when wallet cancellation follows an expired unsigned review",async()=>{
+  const p=properties();
+  vi.setSystemTime(new Date("2026-12-19T12:00:00Z"));
+  vi.spyOn(ExitController.prototype,"signExit").mockRejectedValueOnce(new MierkhatError("WalletCancelled","wallet.cancelled"));
+  await prepared(p);
+  await act(async()=>button(t("action.sign")).click());
+  expect(p.submit).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain(attempt.signedXdr);
+  expect(host.textContent).not.toContain(attempt.txHash);
+  vi.useRealTimers();
+});
+
+it("gives two embeds on the same page distinct accessible identifiers",async()=>{
+  const secondHost=document.createElement("div"); document.body.append(secondHost);
+  const secondRoot=createRoot(secondHost);
+  try {
+    const p1=properties(), p2=properties();
+    await act(()=>root.render(createElement(MierkhatReview,p1)));
+    await act(()=>secondRoot.render(createElement(MierkhatReview,p2)));
+    await act(async()=>buttonIn(host,t("review.refresh")).click());
+    await act(async()=>buttonIn(secondHost,t("review.refresh")).click());
+    const heading1=host.querySelector("h2")!, heading2=secondHost.querySelector("h2")!;
+    const section1=host.querySelector("section")!, section2=secondHost.querySelector("section")!;
+    expect(heading1.id).not.toBe(heading2.id);
+    expect(section1.getAttribute("aria-labelledby")).toBe(heading1.id);
+    expect(section2.getAttribute("aria-labelledby")).toBe(heading2.id);
+    const input1=host.querySelector<HTMLInputElement>('input[type="checkbox"]')!, input2=secondHost.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const label1=host.querySelector("label")!, label2=secondHost.querySelector("label")!;
+    expect(input1.id).not.toBe(input2.id);
+    expect(label1.htmlFor).toBe(input1.id);
+    expect(label2.htmlFor).toBe(input2.id);
+    const status1=host.querySelector('[role="status"]')!, status2=secondHost.querySelector('[role="status"]')!;
+    expect(status1.id).not.toBe(status2.id);
+    vi.mocked(p1.prepare).mockRejectedValueOnce(new MierkhatError("StaleQuote","review.stale"));
+    await act(async()=>buttonIn(host,t("review.refresh")).click());
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(t("review.stale"));
+    expect(secondHost.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="status"]')!.textContent).toBe(t("service.unavailable"));
+    expect(secondHost.querySelector('[role="status"]')!.textContent).toBe("");
+  } finally { await act(()=>secondRoot.unmount()); secondHost.remove(); }
+});
+it("keeps the public hash and signed attempt when recovery storage is blocked",async()=>{
+  const p=properties(), sign=vi.spyOn(ExitController.prototype,"signExit").mockResolvedValue(attempt);
+  vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw Error("blocked");});
+  await prepared(p);
+  await act(async()=>button(t("action.sign")).click());
+  expect(p.submit).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(attempt.txHash);
+  expect(host.querySelector("h3")!.textContent).toBe(t("embed.recovery_heading"));
+  expect(host.textContent).toContain(t("app.storage_before_send"));
+  expect(host.textContent).not.toContain(attempt.signedXdr);
+  await act(async()=>button(t("app.storage_continue")).click());
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(p.submit).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(p.submit).mock.calls[0]![0]).toBe(attempt);
+  for(let n=0;n<localStorage.length;n++){const key=localStorage.key(n)!;expect(localStorage.getItem(key)).not.toContain(attempt.signedXdr);}
+});
+it("reports read-only prepare, review, signing and pending lifecycle stages without exposing XDR",async()=>{
+  const p=properties();
+  const events: ReviewLifecycleEvent[]=[];
+  let resolvePrepare!: (r: typeof attempt.review)=>void;
+  let resolveSign!: (a: typeof attempt)=>void;
+  vi.mocked(p.prepare).mockImplementationOnce(()=>new Promise(resolve=>{resolvePrepare=resolve;}));
+  vi.spyOn(ExitController.prototype,"signExit").mockImplementationOnce(()=>new Promise(resolve=>{resolveSign=resolve;}));
+  await act(()=>root.render(createElement(MierkhatReview,{...p,onLifecycleChange:(event)=>events.push(event)})));
+  expect(events).toEqual([]);
+  await act(async()=>{button(t("review.refresh")).click();});
+  expect(events).toEqual([{stage:"prepare",intentHash:attempt.review.intentHash}]);
+  expect(Object.isFrozen(events[0])).toBe(true);
+  await act(async()=>{resolvePrepare(attempt.review);});
+  expect(events.map(e=>e.stage)).toEqual(["prepare","review"]);
+  expect(events[1]).toEqual({stage:"review",intentHash:attempt.review.intentHash});
+  expect(Object.isFrozen(events[1])).toBe(true);
+  await act(()=>host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await act(async()=>{button(t("action.sign")).click();});
+  expect(events.map(e=>e.stage)).toEqual(["prepare","review","signing"]);
+  expect(events[2]).toEqual({stage:"signing",intentHash:attempt.review.intentHash});
+  await act(async()=>{resolveSign(attempt);});
+  expect(events.map(e=>e.stage)).toEqual(["prepare","review","signing","pending"]);
+  expect(events[3]).toEqual({stage:"pending",intentHash:attempt.review.intentHash,txHash:attempt.txHash});
+  expect(Object.isFrozen(events[3])).toBe(true);
+  for(const event of events){
+    const serialized=JSON.stringify(event);
+    expect(serialized).not.toContain(attempt.signedXdr);
+    expect(serialized).not.toContain(historical.envelopeXdr);
+    expect(serialized).not.toContain("signedXdr");
+    expect(serialized).not.toContain("envelopeXdr");
+  }
+  for(let n=0;n<localStorage.length;n++){const key=localStorage.key(n)!;expect(localStorage.getItem(key)).not.toContain(attempt.signedXdr);}
+});
+it("does not emit lifecycle stages when the deployment profile is untrusted",async()=>{
+  const p=properties(), onLifecycleChange=vi.fn();
+  const untrusted={...bundle,profileHash:bundle.profileHash.slice(0,-1)+(bundle.profileHash.endsWith("0")?"1":"0")};
+  await act(()=>root.render(createElement(MierkhatReview,{...p,deployment:untrusted,onLifecycleChange})));
+  expect(onLifecycleChange).not.toHaveBeenCalled();
+  expect(p.onStatus).toHaveBeenCalledWith("unavailable");
+});
+>>>>>>> 1b84358 (test: cover wallet cancellation after review expiry)
