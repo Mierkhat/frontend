@@ -1351,10 +1351,13 @@ svg {
   color: #000000;
   border-color: #000000;
 }
-.review-amounts span {
+.review-amounts dt {
   display: block;
   font-size: 0.72rem;
   margin-bottom: 13px;
+}
+.review-amounts dd {
+  margin: 0;
 }
 .review-amounts strong {
   font-size: 1.9rem;
@@ -2543,7 +2546,7 @@ svg {
   .review-amounts strong {
     font-size: 1.9rem;
   }
-  .review-amounts span {
+  .review-amounts dt {
     font-size: 0.69rem;
     margin-bottom: 9px;
   }

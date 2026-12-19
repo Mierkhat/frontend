@@ -101,6 +101,21 @@ it("allows signing only for the fresh review on the active account and route", (
       bundle: { ...current.bundle, epoch: "changed-route" },
     }),
   ).toBe(false);
+  expect(
+    isMigrationReviewCurrent({
+      ...current,
+      bundle: {
+        ...current.bundle,
+        migration: {
+          ...current.bundle.migration!,
+          destination: {
+            ...current.bundle.migration!.destination,
+            address: current.bundle.profile.vault.address,
+          },
+        },
+      },
+    }),
+  ).toBe(false);
 });
 
 it("blocks unavailable quotes and expires quotes and reviews against a fixed clock", () => {

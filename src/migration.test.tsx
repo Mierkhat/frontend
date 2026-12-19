@@ -33,6 +33,7 @@ let host: HTMLDivElement, root: Root;
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.history.replaceState(null, "", "/");
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
@@ -44,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   host.remove();
+  window.history.replaceState(null, "", "/");
 });
 
 const [bundleA, bundleB] = migrationBundles as [
@@ -77,6 +79,10 @@ function makeQuote(bundle = bundleA): MigrationQuote {
       intent: {
         shares: "1000000000",
         owner: identity.address,
+        recipient: identity.address,
+        network_id: bundle.profile.network_id,
+        guard: bundle.guard,
+        profile_hash: bundle.profileHash,
         migration: {
           min_destination_shares: "900000000",
           min_deposit: bundle.migration!.destination_assets.map(() => "0"),
@@ -135,6 +141,23 @@ function button(text: string): HTMLButtonElement | undefined {
 }
 
 describe("Migration route guard: stale quote from a changed route", () => {
+  it("falls back from an invalid requested epoch to a distinct-vault route", async () => {
+    window.history.replaceState(null, "", "/?epoch=unsupported");
+    await act(() =>
+      root.render(createElement(Migration, { identity, connect: async () => {} })),
+    );
+
+    expect(host.querySelector<HTMLSelectElement>("select")?.value).toBe(
+      bundleA.epoch,
+    );
+    expect(bundleA.profile.vault.address).not.toBe(
+      bundleA.migration!.destination.address,
+    );
+    expect(host.textContent).toContain(
+      "A migration must move shares to a different vault.",
+    );
+  });
+
   it("shows the quote panel and enables the review button for the active route", async () => {
     vi.mocked(api.account).mockResolvedValue(funded());
     vi.mocked(api.migrationQuote).mockResolvedValue(makeQuote());
@@ -152,6 +175,23 @@ describe("Migration route guard: stale quote from a changed route", () => {
 
     // The quote panel should appear with "Review migration" enabled.
     expect(host.querySelector(".migration-quote")).not.toBeNull();
+    expect(amountInput.value).toBe("100");
+    expect(api.migrationQuote).toHaveBeenCalledTimes(1);
+    expect(api.migrationQuote).toHaveBeenLastCalledWith(
+      identity.address,
+      bundleA.epoch,
+      "1000000000",
+      50,
+    );
+    await act(() => button("Check this move")!.click());
+    expect(amountInput.value).toBe("100");
+    expect(api.migrationQuote).toHaveBeenCalledTimes(2);
+    expect(api.migrationQuote).toHaveBeenLastCalledWith(
+      identity.address,
+      bundleA.epoch,
+      "1000000000",
+      50,
+    );
     const reviewBtn = button("Review migration");
     expect(reviewBtn).not.toBeUndefined();
     expect(reviewBtn!.disabled).toBe(false);

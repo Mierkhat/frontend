@@ -4,6 +4,7 @@ import type {
   MigrationQuote,
   Review,
 } from "@mierkhat/sdk";
+import { isDistinctMigrationRoute } from "./migration-review.js";
 
 export const MIGRATION_FRESHNESS_MS = 20_000;
 
@@ -62,7 +63,14 @@ export function isMigrationReviewCurrent({
   minimumRaw: string;
   now: number;
 }) {
-  if (!review || !quote || !account || !identity || !bundle?.migration)
+  if (
+    !review ||
+    !quote ||
+    !account ||
+    !identity ||
+    !bundle ||
+    !isDistinctMigrationRoute(bundle)
+  )
     return false;
 
   const reviewDraft = review.draft,

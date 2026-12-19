@@ -27,6 +27,7 @@ import { AmountField } from "../components/AmountField.js";
 import { validateAmount } from "../validation.js";
 import { MigrationReviewPanel } from "../components/MigrationReview.js";
 import { WatchButton } from "../components/Watches.js";
+import { isCurrentMigrationQuote } from "../migration-review.js";
 import {
   isMigrationReviewCurrent,
   migrationQuoteFreshness,
@@ -81,10 +82,12 @@ export function Migration({
     !!owner &&
     !!b &&
     identity?.networkPassphrase === b.networkPassphrase &&
-    quote.draft.environment === b.environment &&
-    quote.draft.epoch === b.epoch &&
-    quote.draft.intent.owner === owner &&
-    quote.draft.intent.shares === validAmount(shares, b.shareDecimals);
+    isCurrentMigrationQuote(
+      quote,
+      b,
+      owner,
+      validAmount(shares, b.shareDecimals),
+    );
   const quoteFreshness = migrationQuoteFreshness(
     quoteUpdatedAt,
     now,
@@ -161,28 +164,24 @@ export function Migration({
     };
   }, [owner, identity?.networkPassphrase, epoch]);
   useEffect(() => {
-    if (!quote || !owner || !b || review || busy) return;
+    if (!quote || !owner || !b || !quoteForCurrent || review || busy) return;
     let active = true,
       reading = false;
     const g = generation.current;
+    const raw = validAmount(shares, b.shareDecimals);
     async function refreshQuote() {
-      if (reading) return;
+      if (reading || !raw) return;
       reading = true;
       setQuoteRefreshing(true);
       try {
         const q = await api.migrationQuote(
           owner!,
           b!.epoch,
-          quote!.draft.intent.shares,
+          raw,
           50,
         );
         if (!active || g !== generation.current) return;
-        if (
-          q.draft.epoch !== b!.epoch ||
-          q.draft.environment !== b!.environment ||
-          q.draft.intent.owner !== owner ||
-          q.draft.intent.shares !== quote!.draft.intent.shares
-        ) {
+        if (!isCurrentMigrationQuote(q, b!, owner!, raw)) {
           throw new MierkhatError("QuoteMismatch", "service.unavailable");
         }
         setQuote(q);
@@ -203,7 +202,16 @@ export function Migration({
       active = false;
       clearInterval(timer);
     };
-  }, [quote?.draft.intent.shares, owner, epoch, review, busy]);
+  }, [
+    quote?.draft.intent.shares,
+    quoteForCurrent,
+    shares,
+    owner,
+    identity?.networkPassphrase,
+    epoch,
+    review,
+    busy,
+  ]);
   useEffect(() => {
     if (!quote) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -238,12 +246,7 @@ export function Migration({
           raw = parseAmount(shares, b!.shareDecimals);
         const q = await api.migrationQuote(owner, b!.epoch, raw, 50);
         if (g !== generation.current) return;
-        if (
-          q.draft.epoch !== b!.epoch ||
-          q.draft.environment !== b!.environment ||
-          q.draft.intent.owner !== owner ||
-          q.draft.intent.shares !== raw
-        ) {
+        if (!isCurrentMigrationQuote(q, b!, owner, raw)) {
           throw new MierkhatError("QuoteMismatch", "service.unavailable");
         }
         setQuote(q);
@@ -382,6 +385,7 @@ export function Migration({
               ))}
             </select>
           </label>
+          <p className="fine-print">{t("migration.route_explanation")}</p>
           {!identity ? (
             <section className="tool-panel">
               <p>{t("migration.connect")}</p>
