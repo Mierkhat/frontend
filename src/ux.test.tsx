@@ -33,10 +33,39 @@ it("associates the visible label and inline precision error with the input after
   const input = host.querySelector("input")!;
   expect(host.querySelector("label")!.htmlFor).toBe(input.id);
   expect(input.hasAttribute("aria-invalid")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toContain(input.id + "-precision");
   await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(input.getAttribute("aria-invalid")).toBe("true");
-  const error = document.getElementById(input.getAttribute("aria-describedby")!)!;
+  const error = host.querySelector(".field-error")!;
+  expect(input.getAttribute("aria-describedby")!.split(" ")).toContain(error.id);
   expect(error.textContent).toBe(t("input.precision", { decimals: 7 }));
+});
+it("updates the asset precision hint without changing a focused amount", async () => {
+  let value = "";
+  let decimals = 4;
+  const render = () => root.render(createElement(AmountField, {
+    label: "Amount", value, decimals, unit: "MKA",
+    onChange: next => { value = next; },
+  }));
+  await act(() => render());
+  const input = host.querySelector("input")!;
+  input.focus();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1.2345");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    render();
+  });
+  expect(value).toBe("1.2345");
+  expect(host.querySelector(".amount-field-unit small")!.textContent).toBe("Max 4 decimal places");
+
+  decimals = 2;
+  await act(() => render());
+  expect(host.querySelector(".amount-field-unit small")!.textContent).toBe("Max 2 decimal places");
+  expect(input.value).toBe("1.2345");
+  expect(document.activeElement).toBe(input);
+  await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  expect(input.value).toBe("1.2345");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
 });
 it("clears stale validation when the amount is deliberately emptied", async () => {
   let value = "1.00000001";
@@ -61,7 +90,7 @@ it("clears stale validation when the amount is deliberately emptied", async () =
 
   await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(input.getAttribute("aria-invalid")).toBe("true");
-  const error = document.getElementById(input.getAttribute("aria-describedby")!)!;
+  const error = host.querySelector(".field-error")!;
   expect(error.textContent).toBe(t("input.positive"));
 });
 it("ignores an old owner's delayed balance and never calls the parent after unmount", async () => {
