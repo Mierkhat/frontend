@@ -7,14 +7,14 @@ export interface WatchAccess {
   id: string;
   key: string;
 }
-const storageKey = "mierkhat.watches.v1";
+export const WATCH_STORAGE_KEY = "mierkhat.watches.v1";
 function watchStorageError() {
   return new MierkhatError("WatchStorage", "watch.storage");
 }
 export function readWatchAccess(): WatchAccess[] {
   let data: unknown;
   try {
-    data = JSON.parse(localStorage.getItem(storageKey) ?? "[]") as unknown;
+    data = JSON.parse(localStorage.getItem(WATCH_STORAGE_KEY) ?? "[]") as unknown;
   } catch {
     throw watchStorageError();
   }
@@ -34,7 +34,7 @@ export function readWatchAccess(): WatchAccess[] {
 let saveQueue: Promise<unknown> = Promise.resolve();
 export function withWatchStorage<T>(work: () => Promise<T>): Promise<T> {
   if (typeof navigator !== "undefined" && navigator.locks)
-    return navigator.locks.request(storageKey, work);
+    return navigator.locks.request(WATCH_STORAGE_KEY, work);
   const next = saveQueue.then(work, work);
   saveQueue = next.catch(() => {});
   return next;
@@ -42,8 +42,8 @@ export function withWatchStorage<T>(work: () => Promise<T>): Promise<T> {
 function storeAccess(access: WatchAccess[]) {
   const value = JSON.stringify(access);
   try {
-    localStorage.setItem(storageKey, value);
-    if (localStorage.getItem(storageKey) !== value)
+    localStorage.setItem(WATCH_STORAGE_KEY, value);
+    if (localStorage.getItem(WATCH_STORAGE_KEY) !== value)
       throw watchStorageError();
   } catch {
     throw watchStorageError();
