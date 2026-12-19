@@ -638,7 +638,7 @@ export function Workspace({
           <span className="balance-label">{t("workspace.shares")}</span>
           <strong className="share-balance">
             {account?.sharesRaw !== undefined
-              ? formatAmount(account.sharesRaw, bundle.shareDecimals)
+              ? formatAmount(account.sharesRaw, bundle.shareDecimals) + " " + t("app.shares_unit")
               : t(owner ? "common.loading_balance" : "workspace.load")}
           </strong>
           {account && <small>{t("balance.observed", { ledger: account.ledger })}</small>}
@@ -657,7 +657,7 @@ export function Workspace({
                   <b>{token.symbol}</b>
                   <span>
                     {value
-                      ? formatAmount(value.balanceRaw, token.decimals)
+                      ? formatAmount(value.balanceRaw, token.decimals) + " " + token.symbol
                       : t("common.unknown")}
                   </span>
                 </div>
@@ -667,7 +667,7 @@ export function Workspace({
               <div>
                 <span className="native-mark" aria-hidden="true" />
                 <b>{t("wallet.native")}</b>
-                <span>{formatAmount(account.nativeBalanceRaw, 7)}</span>
+                <span>{formatAmount(account.nativeBalanceRaw, 7)} {t("wallet.native")}</span>
               </div>
             )}
           </div>
