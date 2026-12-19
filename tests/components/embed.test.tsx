@@ -73,8 +73,6 @@ it("keeps a terminal receipt when the original submit callback later rejects",as
   expect(host.textContent).toContain(t("success.heading"));
   expect(button(t("embed.retry"))).toBeUndefined();
 });
-<<<<<<< HEAD
-=======
 it("shows a neutral configuration message when the deployment profile is untrusted",async()=>{
   const p=properties(), sign=vi.spyOn(ExitController.prototype,"signExit");
   const untrusted={...bundle,profileHash:bundle.profileHash.slice(0,-1)+(bundle.profileHash.endsWith("0")?"1":"0")};
@@ -199,4 +197,3 @@ it("does not emit lifecycle stages when the deployment profile is untrusted",asy
   expect(onLifecycleChange).not.toHaveBeenCalled();
   expect(p.onStatus).toHaveBeenCalledWith("unavailable");
 });
->>>>>>> 1b84358 (test: cover wallet cancellation after review expiry)
