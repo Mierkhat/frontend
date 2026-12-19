@@ -382,6 +382,7 @@ export function Migration({
               ))}
             </select>
           </label>
+          <p className="fine-print">{t("migration.route_explanation")}</p>
           {!identity ? (
             <section className="tool-panel">
               <p>{t("migration.connect")}</p>
