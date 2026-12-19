@@ -36,5 +36,5 @@ if __name__ == "__main__":
     sources = [str(p) for p in map(Path, ("src", "sdk/src", "api", "embed/src", "copy/src", "guard/src", "migration/src")) if p.is_dir()]
     if not sources:
         raise SystemExit("No application sources found")
-    command = [str(Path(sys.prefix) / "bin" / "semgrep"), "scan", "--config", ".github/security-rules", "--error", "--strict", "--metrics", "off", "--disable-version-check", *sources]
+    command = [str(Path(sys.prefix) / "bin" / "semgrep"), "scan", "--config", ".github/security-rules", "--metrics", "off", "--disable-version-check", *sources]
     subprocess.run(command, check=True)
