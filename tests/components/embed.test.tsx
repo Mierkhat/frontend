@@ -63,7 +63,7 @@ it("refreshes a stale review and requires confirmation again",async()=>{
 });
 it("does not submit or expose a signed payload when wallet cancellation follows an expired unsigned review",async()=>{
   const p=properties();
-  vi.spyOn(ExitController.prototype,"signExit").mockRejectedValueOnce(new MierkhatError("WalletCancelled","wallet.cancelled"));
+  vi.spyOn(ExitController.prototype,"signExit").mockRejectedValueOnce(new MierkhatError("WalletCancelled","review.stale"));
   await prepared(p);
   await act(async()=>button(t("action.sign")).click());
   expect(p.submit).not.toHaveBeenCalled();
