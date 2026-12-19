@@ -56,12 +56,13 @@ export async function request<T>(
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
+  timeoutMs = 45000,
 ): Promise<T> {
   const r = await fetch("/v1" + path, {
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json", ...headers },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(45000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) {
     let code: string | undefined;
@@ -123,7 +124,7 @@ export const api = {
       sharesRaw,
       movementBps,
     }),
-  network: () => request<NetworkState>("/network"),
+  network: () => request<NetworkState>("/network", undefined, undefined, 12000),
   account: (owner: string, epoch?: string) =>
     request<AccountState>(
       "/accounts/" +
