@@ -60,6 +60,7 @@ import { WatchButton } from "../components/Watches.js";
 import { RedemptionOutput } from "../components/RedemptionOutput.js";
 import { WithdrawalProgress } from "../components/WithdrawalProgress.js";
 import { WithdrawalConfirmation } from "../components/WithdrawalConfirmation.js";
+import { SettlementBreakdown } from "../components/SettlementBreakdown.js";
 import { minimumAfterQuote, sharePreset, remainingPosition } from "../withdrawal.js";
 import { hasUnsavedUnsignedWithdrawal } from "../draftGuard.js";
 import { useDraftGuard } from "../useDraftGuard.js";
@@ -1186,6 +1187,11 @@ export function Workspace({
                             feeCeilingStroops={bundle.feeCeilingStroops}
                             outputDecimals={settlement.decimals}
                             outputSymbol={settlement.symbol}
+                          />
+                          <SettlementBreakdown
+                            quote={quote}
+                            bundle={bundle}
+                            feeCeilingStroops={bundle.feeCeilingStroops}
                           />
                           <details className="internal-quote-details">
                             <summary>
