@@ -8,9 +8,17 @@ export interface WatchAccess {
   key: string;
 }
 const storageKey = "mierkhat.watches.v1";
+function watchStorageError() {
+  return new MierkhatError("WatchStorage", "watch.storage");
+}
 export function readWatchAccess(): WatchAccess[] {
-  const data = JSON.parse(localStorage.getItem(storageKey) ?? "[]") as unknown;
-  if (!Array.isArray(data)) throw Error("WatchStorage");
+  let data: unknown;
+  try {
+    data = JSON.parse(localStorage.getItem(storageKey) ?? "[]") as unknown;
+  } catch {
+    throw watchStorageError();
+  }
+  if (!Array.isArray(data)) throw watchStorageError();
   return data
     .filter(
       (v): v is WatchAccess =>
@@ -33,9 +41,13 @@ export function withWatchStorage<T>(work: () => Promise<T>): Promise<T> {
 }
 function storeAccess(access: WatchAccess[]) {
   const value = JSON.stringify(access);
-  localStorage.setItem(storageKey, value);
-  if (localStorage.getItem(storageKey) !== value)
-    throw new MierkhatError("WatchStorage", "watch.storage");
+  try {
+    localStorage.setItem(storageKey, value);
+    if (localStorage.getItem(storageKey) !== value)
+      throw watchStorageError();
+  } catch {
+    throw watchStorageError();
+  }
 }
 export async function removeWatchAccess(id: string) {
   await withWatchStorage(async () => storeAccess(readWatchAccess().filter(a => a.id !== id)));
