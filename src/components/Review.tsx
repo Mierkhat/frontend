@@ -206,9 +206,16 @@ export function ReviewPanel({
         value={review.draft.intent.recipient}
       />
       <details className="review-details">
-        <summary>{t("details.raw")}</summary>
+        <summary>{t("details.technical")}</summary>
+        <Identity
+          label={t("details.profile_hash")}
+          value={review.profileHash}
+        />
+        <Identity
+          label={t("details.intent_hash")}
+          value={review.intentHash}
+        />
         <Identity label={t("contracts.guard")} value={bundle.guard} link />
-        <Identity label={t("contracts.profile")} value={review.profileHash} />
         <Identity label={t("contracts.asset")} value={token.address} link />
       </details>
       <p className="fine-print">{t("review.failure_fee")}</p>
