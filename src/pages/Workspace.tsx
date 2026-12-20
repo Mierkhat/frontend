@@ -189,6 +189,11 @@ export function Workspace({
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
     )!,
+    minimumRaw = validateAmount(minimum, settlement.decimals).raw,
+    minimumUnreachable =
+      !!quote &&
+      minimumRaw !== undefined &&
+      BigInt(minimumRaw) > BigInt(quote.receiveRaw),
     quoteFresh = !!quote && isExitQuoteFresh(quote.timestamp, quoteClock),
     quoteAge = quote
       ? Number.isFinite(Number(quote.timestamp))
@@ -507,8 +512,7 @@ export function Workspace({
         setQuote(currentQuote);
       }
       setWithdrawalStage("preparing");
-      if (BigInt(min) > BigInt(currentQuote.receiveRaw))
-        throw new MierkhatError("Minimum", "exit.high_minimum");
+      if (BigInt(min) > BigInt(currentQuote.receiveRaw)) return;
       const l = await latestLedger(reader),
         floor = (v: string) => {
           const n = (BigInt(v) * (10000n - BigInt(movement))) / 10000n;
@@ -1350,6 +1354,15 @@ export function Workspace({
                             maximumRaw={quote.receiveRaw} disabled={busy || sizeMode === "target"}
                             hint={t("exit.minimum_note")}
                           />
+                          {minimumUnreachable && (
+                            <p
+                              className="quote-freshness minimum-unreachable"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {t("exit.minimum_unreachable")}
+                            </p>
+                          )}
                           <WatchButton
                             owner={owner!}
                             bundle={bundle}

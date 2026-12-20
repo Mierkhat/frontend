@@ -287,6 +287,7 @@
   "exit.balance": "This is more than the account currently holds. Refresh the balance or enter a smaller amount.",
   "exit.no_shares": "This account has no vault shares to redeem. Deposit tokens first, then return here to withdraw them.",
   "exit.high_minimum": "The current quote is below this minimum. Request another quote or decide whether you're willing to accept less.",
+  "exit.minimum_unreachable": "This quote estimates less than your minimum. No review was created, and your entered shares and minimum are unchanged. Request another quote or explicitly lower the minimum to continue.",
   "common.checking": "Checking this transaction",
   "common.retry": "Retry the request",
   "common.back": "Go back",

@@ -11,7 +11,13 @@ vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
   return {
     ...real,
-    api: { ...real.api, account: vi.fn(), readiness: vi.fn(), quote: vi.fn() },
+    api: {
+      ...real.api,
+      account: vi.fn(),
+      readiness: vi.fn(),
+      quote: vi.fn(),
+      prepare: vi.fn(),
+    },
   };
 });
 
@@ -333,4 +339,50 @@ it("replaces a stale quote age after refresh without changing the typed minimum"
     [...host.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')][1]!
       .value,
   ).toBe("0.4");
+});
+
+it("explains a lower refreshed estimate without changing shares or minimum", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-20T00:00:00.000Z"));
+  await renderHarness();
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  vi.mocked(api.quote)
+    .mockResolvedValueOnce({
+      sharesRaw: "10000000",
+      withdrawnRaw: bundle.profile.assets.map(() => "10000000"),
+      swappedRaw: bundle.profile.assets.map(() => "0"),
+      receiveRaw: "9000000",
+      ledger: 123,
+      timestamp: String(Number(timestamp) - 21),
+    } as unknown as ExitQuote)
+    .mockResolvedValueOnce({
+      sharesRaw: "10000000",
+      withdrawnRaw: bundle.profile.assets.map(() => "10000000"),
+      swappedRaw: bundle.profile.assets.map(() => "0"),
+      receiveRaw: "7000000",
+      ledger: 124,
+      timestamp,
+    } as unknown as ExitQuote);
+
+  await act(async () => buttonNamed(t("withdrawal.next")).click());
+  const sharesInput = host.querySelector<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )!;
+  await act(async () => setInputValue(sharesInput, "1"));
+  await act(async () => buttonNamed(t("exit.quote")).click());
+  const minimumInput = [...host.querySelectorAll<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )][1]!;
+  await act(async () => setInputValue(minimumInput, "0.8"));
+
+  await act(async () => buttonNamed(t("withdrawal.next")).click());
+
+  expect(sharesInput.value).toBe("1");
+  expect(minimumInput.value).toBe("0.8");
+  expect(host.querySelector(".minimum-unreachable")?.textContent).toBe(
+    t("exit.minimum_unreachable"),
+  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector(".review-panel")).toBeNull();
+  expect(api.prepare).not.toHaveBeenCalled();
 });
