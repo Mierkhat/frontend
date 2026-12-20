@@ -62,7 +62,7 @@ export function MigrationReviewPanel({
       <dl className="tool-facts">
         <div>
           <dt>{t("migration.shares")}</dt>
-          <dd>{formatAmount(i.shares, bundle.shareDecimals)}</dd>
+          <dd>{formatAmount(i.shares, bundle.shareDecimals)} {t("app.shares_unit")}</dd>
         </div>
         <div>
           <dt>{t("migration.minimum")}</dt>
@@ -70,7 +70,7 @@ export function MigrationReviewPanel({
             {formatAmount(
               bounds.min_destination_shares,
               m.destinationShareDecimals,
-            )}
+            )} {t("app.shares_unit")}
           </dd>
         </div>
         <div>
@@ -79,7 +79,7 @@ export function MigrationReviewPanel({
             {formatAmount(
               review.expectedDestinationSharesRaw!,
               m.destinationShareDecimals,
-            )}
+            )} {t("app.shares_unit")}
           </dd>
         </div>
         <div>

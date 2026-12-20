@@ -405,7 +405,7 @@ export function Migration({
                 <p>
                   {t("migration.balance")}:{" "}
                   {account?.sharesRaw !== undefined
-                    ? formatAmount(account.sharesRaw, b.shareDecimals)
+                    ? formatAmount(account.sharesRaw, b.shareDecimals) + " " + t("app.shares_unit")
                     : t("common.loading_balance")}
                 </p>
                 {account?.tokens.some((t) => !t.trusted) && (
@@ -463,7 +463,7 @@ export function Migration({
                               {formatAmount(
                                 quote.destinationSharesRaw,
                                 m.destinationShareDecimals,
-                              )}
+                              ) + " " + t("app.shares_unit")}
                             </dd>
                           </div>
                           <div>
@@ -478,7 +478,7 @@ export function Migration({
                                       BigInt(quote.draft.intent.shares)
                                     ).toString(),
                                     b.shareDecimals,
-                                  )
+                                  ) + " " + t("app.shares_unit")
                                 : t("common.unknown")}
                             </dd>
                           </div>
