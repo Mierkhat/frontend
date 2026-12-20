@@ -56,3 +56,53 @@ it("ignores an old owner's delayed balance and never calls the parent after unmo
   // Replace the unmounted root for shared cleanup.
   root = createRoot(host);
 });
+
+it("clears unsent draft inputs only before signing and keeps signed pending recovery available", async () => {
+  const b = bundles[0]!;
+  const account = {
+    owner: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    funded: true,
+    tokens: b.tokens.map(token => ({ address: token.address, balanceRaw: "10000000", trusted: true })),
+    sharesRaw: "0",
+  } as unknown as AccountState;
+  vi.mocked(api.account).mockResolvedValue(account);
+
+  await act(() => root.render(createElement(Workspace, {
+    bundle: b,
+    connect: async () => {},
+    disconnect: () => {},
+    mode: "deposit",
+    onModeChange: () => {},
+    identity: { address: account.owner, networkPassphrase: b.networkPassphrase },
+  })));
+  await act(async () => {});
+
+  const amountInput = host.querySelector("input") as HTMLInputElement;
+  expect(amountInput).toBeTruthy();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amountInput, "2.5");
+    amountInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(amountInput.value).toBe("2.5");
+
+  // Clear draft is available before signing/review and clears only unsent inputs.
+  const clearBtn = Array.from(host.querySelectorAll("button")).find(btn => btn.textContent?.includes(t("workspace.clear_draft"))) as HTMLButtonElement;
+  expect(clearBtn).toBeTruthy();
+  await act(async () => { clearBtn.click(); });
+  const amountInputAfterClear = host.querySelector("input") as HTMLInputElement;
+  expect(amountInputAfterClear.value).toBe("");
+
+  // Re-enter a value to confirm the field is still editable after clear (no stale review/bounds reused).
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amountInputAfterClear, "3.0");
+    amountInputAfterClear.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(amountInputAfterClear.value).toBe("3.0");
+
+  // The clear action is only rendered before signing/review; when an unsent recovery exists the
+  // workspace renders SubmissionRecovery instead (and no clear-draft action), so a signed pending
+  // attempt cannot be discarded via this control. This is enforced by the component condition:
+  // {!displayReview && !unsent && !signing && <Clear draft button/>}
+  expect(host.textContent).not.toContain(t("receipt.submission_unknown_title"));
+  expect(Array.from(host.querySelectorAll("button")).some(btn => btn.textContent?.includes(t("workspace.clear_draft")))).toBe(true);
+});

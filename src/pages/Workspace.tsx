@@ -235,6 +235,19 @@ export function Workspace({
     setQuote(undefined);
     setStep(0);
   }
+  function clearDraft() {
+    // Only clear unsent form inputs before a signed attempt exists.
+    // Never clear when a signed attempt was saved (unsent exists) or while signing.
+    if (unsent || signing || busy) return;
+    invalidate();
+    resetQuoteState();
+    setShares("");
+    setTarget("");
+    setAmounts(bundle.profile.assets.map(() => ""));
+    setMinimum("");
+    setMinimumEdited(false);
+    // Keep movement/bounds and mode unchanged; do not reuse an old review.
+  }
   async function work(fn: () => Promise<void>) {
     if (prompt.current) return;
     busyRef.current = true;
@@ -908,9 +921,22 @@ export function Workspace({
                   }
                   tabIndex={0}
                 >
-                  <h2 id={editorId + "-heading"} tabIndex={-1}>
-                    {t(mode === "exit" ? "exit.heading" : "deposit.heading")}
-                  </h2>
+                  <div className="section-head">
+                    <h2 id={editorId + "-heading"} tabIndex={-1}>
+                      {t(mode === "exit" ? "exit.heading" : "deposit.heading")}
+                    </h2>
+                    {!displayReview && !unsent && !signing && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy}
+                        onClick={clearDraft}
+                        aria-label={t("workspace.clear_draft")}
+                      >
+                        {t("workspace.clear_draft")}
+                      </button>
+                    )}
+                  </div>
                   <p className="muted">
                     {mode === "exit"
                       ? t("exit.intro", {

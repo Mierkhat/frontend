@@ -562,4 +562,7 @@
   "watch.notification_failed": "Browser notifications could not be enabled. Your alerts remain available on this page.",
   "embed.retry": "Retry this signed transaction",
   "embed.freshness": "Review freshness is checked again before the wallet opens. Refresh to check the amounts and fee again."
+,
+  "workspace.clear_draft": "Clear draft",
+  "workspace.clear_draft_note": "Clear the unsent form inputs before signing."
 }
