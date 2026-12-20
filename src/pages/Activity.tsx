@@ -579,6 +579,11 @@ export function ReceiptPage({
         <p className="fine-print">
           {t(saved ? "receipt.saved" : "pending.storage_unavailable")}
         </p>
+        {!terminal && (
+          <p className="fine-print" data-recovery-mode="hash-only">
+            {t("receipt.hash_only_note")}
+          </p>
+        )}
         <p className="fine-print" role="status" aria-live="polite">
           {t(
             terminal

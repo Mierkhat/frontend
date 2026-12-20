@@ -297,6 +297,30 @@ export function Workspace({
       setBusy(false);
     }
   }
+  const [fundCooldownSeconds, setFundCooldownSeconds] = useState<number>();
+  async function fundTestnetXlm() {
+    setFundCooldownSeconds(undefined);
+    await work(async () => {
+      try {
+        await api.fund(assertAccount());
+        await refresh();
+      } catch (e) {
+        // Keep the draft inputs and wallet session intact on funding errors
+        // (including rate-limit cooldowns) so the user can retry in place.
+        if (
+          e instanceof MierkhatError &&
+          e.copyKey === "service.rate_limited" &&
+          "retryAfterSeconds" in e &&
+          typeof e.retryAfterSeconds === "number" &&
+          Number.isSafeInteger(e.retryAfterSeconds) &&
+          e.retryAfterSeconds > 0
+        ) {
+          setFundCooldownSeconds(e.retryAfterSeconds);
+        }
+        throw e;
+      }
+    });
+  }
   function assertAccount(): string {
     if (!identity || identity.networkPassphrase !== bundle.networkPassphrase)
       throw new MierkhatError("Identity", "network.wrong");
@@ -922,15 +946,15 @@ export function Workspace({
                     <button
                       className="button secondary small"
                       disabled={busy || !account || account.funded}
-                      onClick={() =>
-                        void work(async () => {
-                          await api.fund(assertAccount());
-                          await refresh();
-                        })
-                      }
+                      onClick={() => void fundTestnetXlm()}
                     >
                       {t(account?.funded ? "setup.funded" : "setup.fund")}
                     </button>
+                    {fundCooldownSeconds !== undefined && !account?.funded && (
+                      <p className="fine-print" role="status">
+                        {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                      </p>
+                    )}
                     <button
                       className="button secondary small"
                       disabled={busy || !account?.funded || !!trusted}
@@ -1334,12 +1358,7 @@ export function Workspace({
                       <button
                         className="button secondary small"
                         disabled={busy || !account || account.funded}
-                        onClick={() =>
-                          void work(async () => {
-                            await api.fund(assertAccount());
-                            await refresh();
-                          })
-                        }
+                        onClick={() => void fundTestnetXlm()}
                       >
                         {account?.funded ? (
                           <Check {...icon} />
@@ -1348,6 +1367,11 @@ export function Workspace({
                         )}{" "}
                         {t(account?.funded ? "setup.funded" : "setup.fund")}
                       </button>
+                      {fundCooldownSeconds !== undefined && !account?.funded && (
+                        <p className="fine-print" role="status">
+                          {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                        </p>
+                      )}
                       <button
                         className="button secondary small"
                         disabled={busy || !account?.funded || !!trusted}
@@ -1387,3 +1411,6 @@ export function Workspace({
     </main>
   );
 }
+
+
+

@@ -6,11 +6,12 @@ import type { AccountState } from "@mierkhat/sdk";
 import { AmountField } from "./components/AmountField.js";
 import { validateAmount } from "./validation.js";
 import { Workspace } from "./pages/Workspace.js";
+import { MierkhatError } from "@mierkhat/sdk";
 import { api, bundles } from "./api.js";
 import { t } from "./copy.js";
 vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
-  return { ...real, api: { ...real.api, account: vi.fn() } };
+  return { ...real, api: { ...real.api, account: vi.fn(), fund: vi.fn() } };
 });
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -81,4 +82,58 @@ it("ignores an old owner's delayed balance and never calls the parent after unmo
   expect(changed).not.toHaveBeenCalled();
   // Replace the unmounted root for shared cleanup.
   root = createRoot(host);
+});
+
+it("keeps the deposit form and shows retry guidance when testnet funding is rate limited", async () => {
+  const b = bundles[0]!;
+  const account = {
+    owner: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    funded: false,
+    tokens: b.tokens.map(token => ({ address: token.address, balanceRaw: "10000000", trusted: false })),
+    sharesRaw: "0",
+  } as unknown as AccountState;
+  vi.mocked(api.account).mockResolvedValue(account);
+  const rateLimited = Object.assign(new MierkhatError("RateLimited", "service.rate_limited", true), { retryAfterSeconds: 30 });
+  vi.mocked(api.fund).mockRejectedValue(rateLimited);
+
+  await act(() => root.render(createElement(Workspace, {
+    bundle: b,
+    connect: async () => {},
+    disconnect: () => {},
+    mode: "deposit",
+    onModeChange: () => {},
+    identity: { address: account.owner, networkPassphrase: b.networkPassphrase },
+  })));
+  await act(async () => {});
+
+  // Enter a deposit amount so we can prove it is preserved across the failed funding attempt.
+  const amountInput = host.querySelector("input") as HTMLInputElement;
+  expect(amountInput).toBeTruthy();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amountInput, "1.25");
+    amountInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(amountInput.value).toBe("1.25");
+
+  // Open wallet tools and click funding.
+  const tools = host.querySelector("details.workspace-extras") as HTMLDetailsElement;
+  expect(tools).toBeTruthy();
+  tools.open = true;
+  const fundBtn = Array.from(host.querySelectorAll("button")).find(btn => btn.textContent?.includes(t("setup.fund"))) as HTMLButtonElement;
+  expect(fundBtn).toBeTruthy();
+  await act(async () => { fundBtn.click(); });
+
+  // The typed amount must remain, the wallet/session UI must remain (no reconnect prompt),
+  // and retry guidance must be shown.
+  const amountInputAfter = host.querySelector("input") as HTMLInputElement;
+  expect(amountInputAfter.value).toBe("1.25");
+  expect(host.textContent).toContain(t("service.rate_limited"));
+  expect(host.textContent).toContain(t("error.retry_after", { seconds: 30 }));
+  expect(host.textContent).not.toContain(t("workspace.ready")); // no reconnect/connect panel takeover
+  expect(host.textContent).not.toContain(t("wallet.connect"));
+
+  // The funding button is still available for an in-place retry (no reconnect required).
+  const fundBtnAfter = Array.from(host.querySelectorAll("button")).find(btn => btn.textContent?.includes(t("setup.fund"))) as HTMLButtonElement;
+  expect(fundBtnAfter).toBeTruthy();
+  expect(fundBtnAfter.disabled).toBe(false);
 });

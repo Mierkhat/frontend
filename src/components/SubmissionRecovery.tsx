@@ -8,7 +8,7 @@ export function SubmissionRecovery({
 }: {
   hash: string;
   saved: boolean;
-  retry: () => Promise<void>;
+  retry?: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false),
@@ -19,7 +19,7 @@ export function SubmissionRecovery({
     setFailed(false);
   }, [hash]);
   async function handleRetry() {
-    if (inFlight.current) return;
+    if (!retry || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setFailed(false);
@@ -35,9 +35,11 @@ export function SubmissionRecovery({
   return (
     <section className="notice storage-recovery" aria-live="polite">
       <p>
-        {t(saved ? "receipt.submission_unknown" : "app.storage_before_send")}
+        {retry
+          ? t(saved ? "receipt.submission_unknown" : "receipt.submission_unknown_unsaved")
+          : t("receipt.hash_only_note")}
       </p>
-      <p>{t("receipt.keep_open")}</p>
+      {retry && <p>{t("receipt.keep_open")}</p>}
       <dl className="review-facts recovery-status">
         <div>
           <dt>{t("receipt.confirmation_status")}</dt>
@@ -49,12 +51,14 @@ export function SubmissionRecovery({
           <dt>{t("receipt.retry_status")}</dt>
           <dd
             data-retry-status={
-              busy ? "in_progress" : failed ? "failed" : "idle"
+              !retry ? "unavailable" : busy ? "in_progress" : failed ? "failed" : "idle"
             }
             role={failed ? "alert" : "status"}
             aria-live={failed ? "assertive" : "polite"}
           >
-            {busy ? (
+            {!retry ? (
+              t("receipt.retry_unavailable")
+            ) : busy ? (
               <Busy label={t("receipt.retry_in_progress")} />
             ) : failed ? (
               t("receipt.retry_failed")
@@ -66,21 +70,23 @@ export function SubmissionRecovery({
       </dl>
       <Identity label={t("receipt.hash")} value={hash} />
       <a href={"/receipt/" + hash} target="_blank" rel="noreferrer">
-        {t("pending.recovery_link")}
+        {t("receipt.check_public_hash")}
       </a>
-      <button
-        type="button"
-        className="button"
-        disabled={busy}
-        aria-busy={busy}
-        onClick={() => void handleRetry()}
-      >
-        {busy ? (
-          <Busy label={t("receipt.retry_in_progress")} />
-        ) : (
-          t(saved ? "receipt.retry_submit" : "app.storage_continue")
-        )}
-      </button>
+      {retry && (
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={() => void handleRetry()}
+        >
+          {busy ? (
+            <Busy label={t("receipt.retry_in_progress")} />
+          ) : (
+            t("receipt.retry_submit")
+          )}
+        </button>
+      )}
     </section>
   );
 }

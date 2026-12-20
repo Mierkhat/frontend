@@ -134,4 +134,28 @@ describe("SubmissionRecovery retry-in-progress state (#100)", () => {
     ).toBe("unconfirmed");
     expect(host.querySelector("code")?.textContent).toBe(PUBLIC_HASH);
   });
+
+  it("offers hash-only recovery without a retry action when signed bytes are unavailable after reload", async () => {
+    await act(async () => {
+      root.render(
+        createElement(SubmissionRecovery, {
+          hash: PUBLIC_HASH,
+          saved: true,
+        }),
+      );
+    });
+
+    expect(host.textContent).toContain(t("receipt.hash_only_note"));
+    expect(host.textContent).toContain(t("receipt.retry_unavailable"));
+    expect(host.querySelector('[data-retry-status="unavailable"]')).not.toBeNull();
+    expect(
+      host.querySelector('a[href="/receipt/' + PUBLIC_HASH + '"]'),
+    ).not.toBeNull();
+    expect(host.querySelector("button.button")).toBeNull();
+    expect(
+      Array.from(host.querySelectorAll("button")).some((button) =>
+        /sign|approve|wallet/i.test(button.textContent ?? ""),
+      ),
+    ).toBe(false);
+  });
 });
