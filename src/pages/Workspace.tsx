@@ -506,24 +506,34 @@ export function Workspace({
       setSigning(false);
     }
   }
+  const [faucetRequest, setFaucetRequest] = useState<
+    | { stage: "requesting" }
+    | { stage: "submitted"; hash: string }
+    | { stage: "error"; error: unknown }
+  >();
   async function faucet() {
-    await work(async () => {
-      const owner = assertAccount(),
-        r = await api.faucet(owner, bundle.epoch),
-        record: RecoveryRecord = {
-          environment: "testnet",
-          epoch: bundle.epoch,
-          hash: r.hash,
-          intentHash: "",
-          kind: "faucet",
-          owner,
-          createdAt: new Date().toISOString(),
-        };
+    if (faucetRequest?.stage === "requesting") return;
+    setFaucetRequest({ stage: "requesting" });
+    try {
+      const owner = assertAccount();
+      const r = await api.faucet(owner, bundle.epoch);
+      const record: RecoveryRecord = {
+        environment: "testnet",
+        epoch: bundle.epoch,
+        hash: r.hash,
+        intentHash: "",
+        kind: "faucet",
+        owner,
+        createdAt: new Date().toISOString(),
+      };
       try {
         rememberPending(record, localStorage);
       } catch {}
-      location.assign("/receipt/" + r.hash);
-    });
+      // Expose submitted hash/progress without claiming tokens are received yet.
+      setFaucetRequest({ stage: "submitted", hash: r.hash });
+    } catch (error) {
+      setFaucetRequest({ stage: "error", error });
+    }
   }
   const trusted = account?.funded && account.tokens.every((t) => t.trusted),
     ready = !!identity && trusted && (mode !== "exit" || positionSelected),
@@ -875,12 +885,25 @@ export function Workspace({
                     </button>
                     <button
                       className="button secondary small"
-                      disabled={busy || !trusted}
+                      disabled={!trusted || faucetRequest?.stage === "requesting"}
                       onClick={() => void faucet()}
                     >
-                      {t("setup.faucet")}
+                      {faucetRequest?.stage === "requesting" ? <Busy /> : t("setup.faucet")}
                     </button>
                   </div>
+                  {faucetRequest?.stage === "requesting" && (
+                    <p className="notice" role="status">{t("faucet.progress_requesting")}</p>
+                  )}
+                  {faucetRequest?.stage === "submitted" && (
+                    <p className="notice" role="status">
+                      {t("faucet.progress_submitted")}{" "}
+                      <a href={"/receipt/" + faucetRequest.hash}>{t("faucet.view_receipt")}</a>
+                      <span className="mono"> {shorten(faucetRequest.hash)}</span>
+                    </p>
+                  )}
+                  {faucetRequest?.stage === "error" && (
+                    <ErrorNotice error={faucetRequest.error} />
+                  )}
                   <details className="maintenance">
                     <summary>{t("restore.maintenance")}</summary>
                     <p>{t("restore.body")}</p>
@@ -1307,6 +1330,19 @@ export function Workspace({
                         <ArrowUpRight {...icon} />
                       </button>
                     </div>
+                    {faucetRequest?.stage === "requesting" && (
+                      <p className="notice" role="status">{t("faucet.progress_requesting")}</p>
+                    )}
+                    {faucetRequest?.stage === "submitted" && (
+                      <p className="notice" role="status">
+                        {t("faucet.progress_submitted")}{" "}
+                        <a href={"/receipt/" + faucetRequest.hash}>{t("faucet.view_receipt")}</a>
+                        <span className="mono"> {shorten(faucetRequest.hash)}</span>
+                      </p>
+                    )}
+                    {faucetRequest?.stage === "error" && (
+                      <ErrorNotice error={faucetRequest.error} />
+                    )}
                     <p className="fine-print">{t("setup.faucet_note")}</p>
                   </section>
                   <details className="maintenance">
