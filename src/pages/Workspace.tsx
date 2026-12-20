@@ -526,6 +526,15 @@ export function Workspace({
     });
   }
   const trusted = account?.funded && account.tokens.every((t) => t.trusted),
+    missingFunding = account ? !account.funded : false,
+    missingTrustline = account?.funded
+      ? account.tokens.some((t) => !t.trusted)
+      : false,
+    setupBlocker: "funding" | "trustline" | undefined = missingFunding
+      ? "funding"
+      : missingTrustline
+        ? "trustline"
+        : undefined,
     ready = !!identity && trusted && (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
   return (
@@ -830,9 +839,15 @@ export function Workspace({
                 <section className="withdrawal-selection-next">
                   <p>{t("withdrawal.selection_intro")}</p>
                   {!account && <Busy label={t("withdrawal.checking_wallet")} />}
-                  {account && !trusted && (
+                  {account && !trusted && setupBlocker && (
                     <p className="notice">
-                      <a href="#wallet-tools">{t("withdrawal.setup_needed")}</a>
+                      <a href="#wallet-tools">
+                        {t(
+                          setupBlocker === "funding"
+                            ? "withdrawal.setup_needed_funding"
+                            : "withdrawal.setup_needed_trustline",
+                        )}
+                      </a>
                     </p>
                   )}
                   <div className="action-buttons">
@@ -853,6 +868,18 @@ export function Workspace({
                 >
                   <summary>{t("withdrawal.tools")}</summary>
                   <p>{t("withdrawal.tools_note")}</p>
+                  {!account ? (
+                    <p className="muted" role="status">{t("withdrawal.checking_wallet")}</p>
+                  ) : setupBlocker ? (
+                    <p className="notice" role="status">
+                      {t(
+                        setupBlocker === "funding"
+                          ? "withdrawal.next_step_funding"
+                          : "withdrawal.next_step_trustline",
+                      )}
+                    </p>
+                  ) : null}
+                  <p className="fine-print">{t("withdrawal.next_step_restore")}</p>
                   <div className="setup-actions">
                     <button
                       className="button secondary small"
@@ -919,9 +946,15 @@ export function Workspace({
                         })
                       : t("deposit.intro")}
                   </p>
-                  {account && !trusted && (
+                  {account && !trusted && setupBlocker && (
                     <p className="notice">
-                      <a href="#wallet-tools">{t("withdrawal.setup_needed")}</a>
+                      <a href="#wallet-tools">
+                        {t(
+                          setupBlocker === "funding"
+                            ? "withdrawal.setup_needed_funding"
+                            : "withdrawal.setup_needed_trustline",
+                        )}
+                      </a>
                     </p>
                   )}
                   {mode === "deposit" ? (
@@ -1267,6 +1300,18 @@ export function Workspace({
                 >
                   <summary>{t("withdrawal.tools")}</summary>
                   <p>{t("withdrawal.tools_note")}</p>
+                  {!account ? (
+                    <p className="muted" role="status">{t("withdrawal.checking_wallet")}</p>
+                  ) : setupBlocker ? (
+                    <p className="notice" role="status">
+                      {t(
+                        setupBlocker === "funding"
+                          ? "withdrawal.next_step_funding"
+                          : "withdrawal.next_step_trustline",
+                      )}
+                    </p>
+                  ) : null}
+                  <p className="fine-print">{t("withdrawal.next_step_restore")}</p>
                   <section className="setup-strip">
                     <div>
                       <h2>{t("setup.heading")}</h2>

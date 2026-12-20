@@ -10,7 +10,7 @@ import { api, bundles } from "./api.js";
 import { t } from "./copy.js";
 vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
-  return { ...real, api: { ...real.api, account: vi.fn() } };
+  return { ...real, api: { ...real.api, account: vi.fn(), fund: vi.fn() } };
 });
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -55,4 +55,51 @@ it("ignores an old owner's delayed balance and never calls the parent after unmo
   expect(changed).not.toHaveBeenCalled();
   // Replace the unmounted root for shared cleanup.
   root = createRoot(host);
+});
+
+it("shows distinct setup blockers and never marks unknown wallet state as setup required", async () => {
+  const b = bundles[0]!;
+  const base = {
+    owner: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    funded: false,
+    tokens: b.tokens.map(token => ({ address: token.address, balanceRaw: "10000000", trusted: false })),
+    sharesRaw: "0",
+  } as unknown as AccountState;
+
+  // Unknown/loading wallet state: no account yet -> must NOT show setup-required blocker.
+  let resolveAccount!: (a: AccountState) => void;
+  vi.mocked(api.account).mockImplementationOnce(() => new Promise(resolve => { resolveAccount = resolve; }));
+  await act(() => root.render(createElement(Workspace, {
+    bundle: b, connect: async () => {}, disconnect: () => {}, mode: "exit", onModeChange: () => {},
+    identity: { address: base.owner, networkPassphrase: b.networkPassphrase },
+  })));
+  expect(host.textContent).toContain(t("withdrawal.checking_wallet"));
+  expect(host.textContent).not.toContain(t("withdrawal.setup_needed_funding"));
+  expect(host.textContent).not.toContain(t("withdrawal.setup_needed_trustline"));
+  expect(host.textContent).not.toContain(t("withdrawal.setup_needed"));
+
+  // Missing native funding -> funding next step.
+  await act(async () => { resolveAccount(base); });
+  expect(host.textContent).toContain(t("withdrawal.setup_needed_funding"));
+  expect(host.textContent).toContain(t("withdrawal.next_step_funding"));
+  expect(host.textContent).not.toContain(t("withdrawal.setup_needed_trustline"));
+
+  // Funded but missing trustline -> trustline next step (separate).
+  const missingTrust = { ...base, funded: true, tokens: b.tokens.map(token => ({ address: token.address, balanceRaw: "10000000", trusted: false })) } as unknown as AccountState;
+  vi.mocked(api.account).mockResolvedValueOnce(missingTrust);
+  await act(() => root.render(createElement(Workspace, {
+    bundle: b, connect: async () => {}, disconnect: () => {}, mode: "exit", onModeChange: () => {},
+    identity: { address: base.owner, networkPassphrase: b.networkPassphrase },
+  })));
+  await act(async () => {});
+  expect(host.textContent).toContain(t("withdrawal.setup_needed_trustline"));
+  expect(host.textContent).toContain(t("withdrawal.next_step_trustline"));
+  expect(host.textContent).not.toContain(t("withdrawal.next_step_funding"));
+
+  // Restoration is shown as a separate/optional step.
+  expect(host.textContent).toContain(t("withdrawal.next_step_restore"));
+  expect(host.textContent).toContain(t("restore.maintenance"));
+
+  // No typed bounds/review reuse side effects (no review rendered, no inputs changed by blocker rendering).
+  expect(host.textContent).not.toContain(t("receipt.submission_unknown_title"));
 });
