@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 function account(
@@ -283,6 +284,51 @@ it("keeps a typed minimum and clears the old quote when Max refreshes shares", a
   ).toBe("2.5");
 
   await act(async () => buttonNamed(t("exit.quote")).click());
+  expect(
+    [...host.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')][1]!
+      .value,
+  ).toBe("0.4");
+});
+
+it("replaces a stale quote age after refresh without changing the typed minimum", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-20T00:00:00.000Z"));
+  await renderHarness();
+  vi.mocked(api.quote).mockImplementation(async (_owner, sharesRaw) => ({
+    sharesRaw,
+    withdrawnRaw: bundle.profile.assets.map(() => sharesRaw),
+    swappedRaw: bundle.profile.assets.map(() => "0"),
+    receiveRaw: "9000000",
+    ledger: 123,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  }) as unknown as ExitQuote);
+
+  await act(async () => buttonNamed(t("withdrawal.next")).click());
+  const sharesInput = host.querySelector<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )!;
+  await act(async () => setInputValue(sharesInput, "1"));
+  await act(async () => buttonNamed(t("exit.quote")).click());
+  const minimumInput = [...host.querySelectorAll<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )][1]!;
+  await act(async () => setInputValue(minimumInput, "0.4"));
+
+  expect(host.querySelector(".quote-freshness")?.textContent).toBe(
+    t("exit.quote_age", { age: "0s", ledger: 123 }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(21_000);
+  });
+  expect(host.querySelector(".quote-freshness")?.textContent).toBe(
+    t("exit.quote_stale", { age: "21s", ledger: 123 }),
+  );
+
+  await act(async () => buttonNamed(t("exit.quote")).click());
+  expect(host.querySelector(".quote-freshness")?.textContent).toBe(
+    t("exit.quote_age", { age: "0s", ledger: 123 }),
+  );
+  expect(sharesInput.value).toBe("1");
   expect(
     [...host.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')][1]!
       .value,

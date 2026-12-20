@@ -63,6 +63,14 @@ import { WithdrawalConfirmation } from "../components/WithdrawalConfirmation.js"
 import { minimumAfterQuote, sharePreset, remainingPosition } from "../withdrawal.js";
 import { hasUnsavedUnsignedWithdrawal } from "../draftGuard.js";
 import { useDraftGuard } from "../useDraftGuard.js";
+const EXIT_QUOTE_FRESHNESS_MS = 20_000;
+function isExitQuoteFresh(timestamp: string, now: number) {
+  const quotedAt = Number(timestamp) * 1000;
+  return (
+    Number.isFinite(quotedAt) &&
+    now - quotedAt <= EXIT_QUOTE_FRESHNESS_MS
+  );
+}
 export interface WalletIdentity {
   address: string;
   networkPassphrase: string;
@@ -124,6 +132,7 @@ export function Workspace({
     [minimumEdited, setMinimumEdited] = useState(false),
     [movement, setMovement] = useState("50"),
     [quote, setQuote] = useState<ExitQuote>(),
+    [quoteClock, setQuoteClock] = useState(Date.now()),
     [review, setReview] = useState<Review>(),
     [setup, setSetup] = useState<SetupReview>(),
     [busy, setBusy] = useState(false),
@@ -179,9 +188,25 @@ export function Workspace({
   const owner = identity?.address,
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
-    )!;
+    )!,
+    quoteFresh = !!quote && isExitQuoteFresh(quote.timestamp, quoteClock),
+    quoteAge = quote
+      ? Number.isFinite(Number(quote.timestamp))
+        ? `${Math.max(
+            0,
+            Math.floor(quoteClock / 1000 - Number(quote.timestamp)),
+          )}s`
+        : t("common.unknown")
+      : "";
   const balanceContext = useRef({ owner, epoch: bundle.epoch });
   balanceContext.current = { owner, epoch: bundle.epoch };
+  useEffect(() => {
+    if (!quote) return;
+    const updateClock = () => setQuoteClock(Date.now());
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, [quote]);
   const refresh = useCallback(async () => {
     if (!owner) return undefined;
     const pending = balanceRequest.current;
@@ -472,7 +497,7 @@ export function Workspace({
       if (!quote || quote.sharesRaw !== rawShares)
         throw new MierkhatError("QuoteRequired", "exit.empty");
       let currentQuote = quote;
-      if (Date.now() / 1000 - Number(currentQuote.timestamp) > 20) {
+      if (!isExitQuoteFresh(currentQuote.timestamp, Date.now())) {
         setWithdrawalStage("refreshing");
         currentQuote = await api.quote(owner, rawShares, bundle.epoch);
         if (g !== generation.current) return;
@@ -1253,9 +1278,6 @@ export function Workspace({
                           <div className="quote-heading">
                             <ShieldCheck {...icon} />
                             <h3>{t("exit.route")}</h3>
-                            <span>
-                              {t("exit.quote_time", { ledger: quote.ledger })}
-                            </span>
                           </div>
                           <RedemptionOutput bundle={bundle} />
                           <WithdrawalQuoteUnits
@@ -1345,6 +1367,20 @@ export function Workspace({
                             movementBps={Number(movement)}
                             kind="exit"
                           />
+                          <p
+                            className="quote-freshness"
+                            data-fresh={quoteFresh}
+                            role="status"
+                            aria-live="polite"
+                          >
+                            {t(
+                              quoteFresh ? "exit.quote_age" : "exit.quote_stale",
+                              {
+                                age: quoteAge,
+                                ledger: quote.ledger,
+                              },
+                            )}
+                          </p>
                         </div>
                       )}
                       <div className="action-buttons withdrawal-navigation">

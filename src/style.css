@@ -1215,6 +1215,15 @@ svg {
   padding: 25px 0 0;
   border-top: 1px solid var(--strong-line);
 }
+.quote-freshness {
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.quote-freshness[data-fresh="false"] {
+  color: var(--error);
+}
 .quote-heading {
   display: flex;
   align-items: center;
