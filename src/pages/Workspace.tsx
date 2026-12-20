@@ -143,7 +143,15 @@ export function Workspace({
     [balanceLoading, setBalanceLoading] = useState(false),
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
-    balanceRequest = useRef<Promise<AccountState> | undefined>(undefined);
+    balanceRequest = useRef<
+      | {
+          owner: string;
+          epoch: string;
+          requestId: symbol;
+          promise: Promise<AccountState | undefined>;
+        }
+      | undefined
+    >(undefined);
   const busyRef = useRef(false);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
     undefined,
@@ -172,24 +180,42 @@ export function Workspace({
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
     )!;
+  const balanceContext = useRef({ owner, epoch: bundle.epoch });
+  balanceContext.current = { owner, epoch: bundle.epoch };
   const refresh = useCallback(async () => {
-    if (!owner || balanceRequest.current) return;
+    if (!owner) return undefined;
+    const pending = balanceRequest.current;
+    if (pending?.owner === owner && pending.epoch === bundle.epoch)
+      return pending.promise;
     const g = balanceGeneration.current;
-    const request = api.account(owner, bundle.epoch);
-    balanceRequest.current = request;
     setBalanceLoading(true);
-    try {
-      const result = await request;
-      if (g !== balanceGeneration.current) return;
-      setAccount(result);
-      setBalanceError(undefined);
-      onAccountChange?.(result, bundle);
-    } catch (e) {
-      if (g === balanceGeneration.current) setBalanceError(e);
-    } finally {
-      if (balanceRequest.current === request) balanceRequest.current = undefined;
-      if (g === balanceGeneration.current) setBalanceLoading(false);
-    }
+    const requestId = Symbol(),
+      request = Promise.resolve().then(async () => {
+        try {
+          const result = await api.account(owner, bundle.epoch);
+          if (g !== balanceGeneration.current) return undefined;
+          if (result.owner !== owner)
+            throw new MierkhatError("AccountOwner", "service.unavailable");
+          setAccount(result);
+          setBalanceError(undefined);
+          onAccountChange?.(result, bundle);
+          return result;
+        } catch (e) {
+          if (g === balanceGeneration.current) setBalanceError(e);
+          return undefined;
+        } finally {
+          if (balanceRequest.current?.requestId === requestId)
+            balanceRequest.current = undefined;
+          if (g === balanceGeneration.current) setBalanceLoading(false);
+        }
+      });
+    balanceRequest.current = {
+      owner,
+      epoch: bundle.epoch,
+      requestId,
+      promise: request,
+    };
+    return request;
   }, [owner, bundle.epoch, onAccountChange]);
   useEffect(() => {
     setAccount(initialAccount?.owner === owner ? initialAccount : undefined);
@@ -275,6 +301,27 @@ export function Workspace({
     setQuote(undefined);
     setMinimumEdited(false);
     watched.current = undefined;
+  }
+  async function useAvailableShares() {
+    const context = balanceContext.current,
+      latest = await refresh();
+    if (
+      !latest ||
+      latest.owner !== context.owner ||
+      balanceContext.current.owner !== context.owner ||
+      balanceContext.current.epoch !== context.epoch
+    )
+      return;
+    if (latest.sharesRaw === undefined) {
+      setBalanceError(
+        new MierkhatError("ShareBalance", "service.unavailable"),
+      );
+      return;
+    }
+    invalidate();
+    setQuote(undefined);
+    watched.current = undefined;
+    setShares(formatAmount(latest.sharesRaw, bundle.shareDecimals));
   }
   function changeMode(v: "exit" | "deposit") {
     invalidate();
@@ -583,7 +630,10 @@ export function Workspace({
       location.assign("/receipt/" + r.hash);
     });
   }
-  const trusted = account?.funded && account.tokens.every((t) => t.trusted),
+  const currentAccount = account?.owner === owner ? account : undefined,
+    trusted =
+      currentAccount?.funded &&
+      currentAccount.tokens.every((t) => t.trusted),
     ready = !!identity && trusted && (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
   return (
@@ -1047,11 +1097,34 @@ export function Workspace({
                             decimals={bundle.shareDecimals}
                             unit={t("app.shares_unit")}
                             disabled={!ready || busy}
-                            balanceRaw={account?.sharesRaw}
-                            hint={t("action.available") + " " + (account?.sharesRaw ? formatAmount(account.sharesRaw, bundle.shareDecimals) : t("common.unknown"))}
-                            action={<button type="button" className="text-button" disabled={!ready || busy || account?.sharesRaw === "0"} onClick={() => {
-                              invalidate(); resetQuoteState(); setShares(formatAmount(account!.sharesRaw!, bundle.shareDecimals));
-                            }}>{t("action.max")}</button>}
+                            balanceRaw={currentAccount?.sharesRaw}
+                            hint={
+                              t("action.available") +
+                              " " +
+                              (currentAccount?.sharesRaw !== undefined
+                                ? formatAmount(
+                                    currentAccount.sharesRaw,
+                                    bundle.shareDecimals,
+                                  ) +
+                                  " " +
+                                  t("app.shares_unit")
+                                : t("common.unknown"))
+                            }
+                            action={
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={
+                                  !ready ||
+                                  busy ||
+                                  balanceLoading ||
+                                  currentAccount?.sharesRaw === "0"
+                                }
+                                onClick={() => void useAvailableShares()}
+                              >
+                                {t("action.max")}
+                              </button>
+                            }
                           />
                           <div
                             className="withdrawal-presets"
@@ -1065,15 +1138,20 @@ export function Workspace({
                                 disabled={
                                   !ready ||
                                   busy ||
-                                  !account?.sharesRaw ||
-                                  account.sharesRaw === "0"
+                                  balanceLoading ||
+                                  !currentAccount?.sharesRaw ||
+                                  currentAccount.sharesRaw === "0"
                                 }
                                 onClick={() => {
+                                  if (percent === 100) {
+                                    void useAvailableShares();
+                                    return;
+                                  }
                                   invalidate();
                                   resetQuoteState();
                                   setShares(
                                     sharePreset(
-                                      account!.sharesRaw!,
+                                      currentAccount!.sharesRaw!,
                                       percent,
                                       bundle.shareDecimals,
                                     ),
