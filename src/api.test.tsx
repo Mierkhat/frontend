@@ -77,3 +77,30 @@ it("keeps an unverified transaction observation separate from service errors", a
   );
   await expect(api.status(observation.hash)).resolves.toEqual(observation);
 });
+
+it("aborts an old request without affecting a newer request", async () => {
+  const signals: AbortSignal[] = [];
+  let resolveNew!: (response: Response) => void;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init?: RequestInit) => {
+      const signal = init?.signal as AbortSignal;
+      signals.push(signal);
+      return new Promise<Response>((resolve, reject) => {
+        signal.addEventListener("abort", () =>
+          reject(signal.reason ?? new DOMException("Aborted", "AbortError")),
+        );
+        if (signals.length === 2) resolveNew = resolve;
+      });
+    }),
+  );
+  const old = new AbortController(),
+    next = new AbortController();
+  const first = api.account("old", "1", old.signal);
+  const second = api.account("new", "1", next.signal);
+  old.abort();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  expect(signals[1]!.aborted).toBe(false);
+  resolveNew(new Response(JSON.stringify({ owner: "new" }), { status: 200 }));
+  await expect(second).resolves.toEqual({ owner: "new" });
+});

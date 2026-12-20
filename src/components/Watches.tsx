@@ -146,8 +146,14 @@ interface WatchObservation {
   ledger?: number;
   estimatedRaw?: string;
 }
-export async function readWatch(a: WatchAccess): Promise<WatchState> {
-  return request<WatchState>("/watches/" + a.id, undefined, {
-    "X-Watch-Key": a.key,
-  });
+export async function readWatch(
+  a: WatchAccess,
+  signal?: AbortSignal,
+): Promise<WatchState> {
+  return request<WatchState>(
+    "/watches/" + a.id,
+    undefined,
+    { "X-Watch-Key": a.key },
+    signal,
+  );
 }

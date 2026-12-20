@@ -69,7 +69,9 @@ export function PositionsWorkspace({
   const outputRoutes = routes.filter(
     (b) => b.profile.vault.address === bundle.profile.vault.address,
   );
-  const readGeneration = useRef(0), readActive = useRef(false);
+  const readGeneration = useRef(0),
+    readAbort = useRef<AbortController | undefined>(undefined),
+    readActive = useRef(false);
   const [routeAnnouncement, setRouteAnnouncement] = useState("");
   const prevChoicesRef = useRef<string | undefined>(undefined);
   const visibleVaults = vaults.filter(
@@ -98,17 +100,20 @@ export function PositionsWorkspace({
   const refresh = useCallback(async () => {
     if (!identity || readActive.current) return;
     const g = readGeneration.current;
+    const abort = new AbortController();
+    readAbort.current = abort;
     readActive.current = true;
     setLoading(true);
     try {
-      const result = await api.positions(identity.address);
-      if (g !== readGeneration.current) return;
+      const result = await api.positions(identity.address, abort.signal);
+      if (g !== readGeneration.current || abort.signal.aborted) return;
       setPositions(result);
       setError(undefined);
     } catch (error) {
-      if (g !== readGeneration.current) return;
+      if (g !== readGeneration.current || abort.signal.aborted) return;
       setError(error);
     } finally {
+      if (readAbort.current === abort) readAbort.current = undefined;
       if (g === readGeneration.current) { readActive.current = false; setLoading(false); }
     }
   }, [identity?.address, identity?.networkPassphrase]);
@@ -121,7 +126,13 @@ export function PositionsWorkspace({
     const timer = setInterval(() => {
       if (!lockedRef.current) void refresh();
     }, 30000);
-    return () => { clearInterval(timer); readGeneration.current++; readActive.current = false; };
+    return () => {
+      clearInterval(timer);
+      readGeneration.current++;
+      readAbort.current?.abort();
+      readAbort.current = undefined;
+      readActive.current = false;
+    };
   }, [refresh]);
   useEffect(() => {
     if (focusAfterChange.current)

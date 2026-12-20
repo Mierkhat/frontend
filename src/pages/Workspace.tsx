@@ -143,6 +143,7 @@ export function Workspace({
     [balanceLoading, setBalanceLoading] = useState(false),
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
+    balanceAbort = useRef<AbortController | undefined>(undefined),
     balanceRequest = useRef<Promise<AccountState> | undefined>(undefined);
   const busyRef = useRef(false);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
@@ -175,18 +176,22 @@ export function Workspace({
   const refresh = useCallback(async () => {
     if (!owner || balanceRequest.current) return;
     const g = balanceGeneration.current;
-    const request = api.account(owner, bundle.epoch);
+    const abort = new AbortController();
+    balanceAbort.current = abort;
+    const request = api.account(owner, bundle.epoch, abort.signal);
     balanceRequest.current = request;
     setBalanceLoading(true);
     try {
       const result = await request;
-      if (g !== balanceGeneration.current) return;
+      if (g !== balanceGeneration.current || abort.signal.aborted) return;
       setAccount(result);
       setBalanceError(undefined);
       onAccountChange?.(result, bundle);
     } catch (e) {
-      if (g === balanceGeneration.current) setBalanceError(e);
+      if (g === balanceGeneration.current && !abort.signal.aborted)
+        setBalanceError(e);
     } finally {
+      if (balanceAbort.current === abort) balanceAbort.current = undefined;
       if (balanceRequest.current === request) balanceRequest.current = undefined;
       if (g === balanceGeneration.current) setBalanceLoading(false);
     }
@@ -202,6 +207,8 @@ export function Workspace({
     return () => {
       clearInterval(timer);
       balanceGeneration.current++;
+      balanceAbort.current?.abort();
+      balanceAbort.current = undefined;
       balanceRequest.current = undefined;
       generation.current++;
       controller.current.invalidate();
@@ -210,6 +217,8 @@ export function Workspace({
   useEffect(() => {
     if (!freshAccountToken) return;
     balanceGeneration.current++;
+    balanceAbort.current?.abort();
+    balanceAbort.current = undefined;
     balanceRequest.current = undefined;
     generation.current++;
     controller.current.invalidate();
