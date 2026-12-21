@@ -163,6 +163,10 @@ export function App() {
   }
   function closeWalletPicker() {
     connectionGeneration.current++;
+    // Dismissing the selector abandons a request that is still hanging: release
+    // the slot so the next attempt reaches the wallet at once. The generation
+    // bump above keeps that request's late reply from connecting.
+    connectionRequest.current = undefined;
     const opener = walletOpener.current;
     requestAnimationFrame(() => {
       if (opener?.isConnected) opener.focus();
@@ -193,15 +197,16 @@ export function App() {
           connectionRequest.current = undefined;
       },
     );
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined,
+      timedOut = false;
     try {
       const identity = await Promise.race([
         request,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new MierkhatError("WalletTimeout", "wallet.timeout")),
-            30000,
-          );
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new MierkhatError("WalletTimeout", "wallet.timeout"));
+          }, 30000);
         }),
       ]);
       if (generation !== connectionGeneration.current) return;
@@ -214,7 +219,17 @@ export function App() {
       } catch {}
       setWalletPicker(false);
     } catch (error) {
-      if (generation === connectionGeneration.current) setWalletError(error);
+      if (generation === connectionGeneration.current) {
+        setConnecting(false);
+        if (timedOut) {
+          // Nobody is waiting for this request any more, so a reply that arrives
+          // after the timeout must not connect and must not hold the next try's
+          // slot open.
+          connectionGeneration.current++;
+          connectionRequest.current = undefined;
+        }
+        setWalletError(error);
+      }
     } finally {
       clearTimeout(timer);
       if (generation === connectionGeneration.current) setConnecting(false);
