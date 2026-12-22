@@ -22,12 +22,23 @@ export const icon = {
   "aria-hidden": true as const,
 };
 export const shorten = (s: string) => s.slice(0, 7) + "…" + s.slice(-7);
+export function errorMessage(error: unknown): string {
+  const key =
+    error instanceof MierkhatError ? error.copyKey : "service.unavailable";
+  try {
+    return t(key as CopyKey, { decimals: 7 });
+  } catch {
+    return t("service.unavailable");
+  }
+}
 export function ErrorNotice({
   error,
   focusRequest = 0,
+  announce = true,
 }: {
   error: unknown;
   focusRequest?: number;
+  announce?: boolean;
 }) {
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -36,8 +47,6 @@ export function ErrorNotice({
     notice.current.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [focusRequest]);
   if (!error) return null;
-  const key =
-    error instanceof MierkhatError ? error.copyKey : "service.unavailable";
   const retryAfterSeconds =
     error instanceof MierkhatError &&
     error.retryable &&
@@ -47,14 +56,14 @@ export function ErrorNotice({
     error.retryAfterSeconds > 0
       ? error.retryAfterSeconds
       : undefined;
-  let message: string;
-  try {
-    message = t(key as CopyKey, { decimals: 7 });
-  } catch {
-    message = t("service.unavailable");
-  }
+  const message = errorMessage(error);
   return (
-    <div className="notice error" role="alert" ref={notice} tabIndex={-1}>
+    <div
+      className="notice error"
+      role={announce ? "alert" : undefined}
+      ref={notice}
+      tabIndex={-1}
+    >
       <CircleAlert {...icon} />
       <div>
         <p>{message}</p>
