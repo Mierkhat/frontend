@@ -69,6 +69,73 @@ export function classifyReceiptVerification(
 function isTerminalObservation(observation: Observation | undefined): boolean {
   return observation?.state === "succeeded" || observation?.state === "failed";
 }
+export const RECEIPT_EXPORT_FORMAT = "mierkhat.receipt.v1";
+function exportReceipt(receipt: NonNullable<Observation["receipt"]>) {
+  const copy: Record<string, unknown> = {};
+  for (const key of [
+    "intentId",
+    "intentHash",
+    "profileHash",
+    "owner",
+    "sharesSpent",
+    "received",
+    "withdrawn",
+    "swappedOut",
+    "ledger",
+    "timestamp",
+  ] as const) {
+    const value = receipt[key];
+    if (value !== undefined) copy[key] = Array.isArray(value) ? [...value] : value;
+  }
+  if (receipt.migration) {
+    const migration: Record<string, unknown> = {};
+    for (const key of [
+      "destination",
+      "destinationShares",
+      "deposited",
+      "converted",
+      "refundAssets",
+      "refunds",
+    ] as const) {
+      const value = receipt.migration[key];
+      if (value !== undefined)
+        migration[key] = Array.isArray(value) ? [...value] : value;
+    }
+    copy.migration = migration;
+  }
+  return copy;
+}
+function exportObservation(observation: Observation) {
+  const copy: Record<string, unknown> = {};
+  for (const key of [
+    "state",
+    "hash",
+    "ledger",
+    "actualFee",
+    "provider",
+    "observedAt",
+    "rawStatus",
+  ] as const) {
+    const value = observation[key];
+    if (value !== undefined) copy[key] = value;
+  }
+  if (observation.receipt) copy.receipt = exportReceipt(observation.receipt);
+  return copy;
+}
+export function receiptExport(
+  hash: string,
+  bundle: DeploymentBundle,
+  observation: Observation,
+) {
+  return {
+    format: RECEIPT_EXPORT_FORMAT,
+    network: bundle.networkPassphrase,
+    guard: bundle.guard,
+    profileHash: bundle.profileHash,
+    transaction: hash,
+    observation: exportObservation(observation),
+  };
+}
 
 export function Activity() {
   const [items, setItems] = useState(records),
@@ -428,13 +495,8 @@ export function ReceiptPage({
           : "receipt.verification_unconfirmed",
     token = bundle.tokens.find((t) => t.address === bundle.profile.settlement)!;
   function download() {
-    const data = {
-      network: bundle.networkPassphrase,
-      guard: bundle.guard,
-      profileHash: bundle.profileHash,
-      transaction: hash,
-      observation,
-    };
+    if (!observation) return;
+    const data = receiptExport(hash, bundle, observation);
     const u = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
       ),
@@ -645,7 +707,7 @@ export function ReceiptPage({
             {t("receipt.original")}
             <ExternalLink {...icon} />
           </a>
-          {observation && (success || failed) && (
+          {observation && (
             <button className="text-button" onClick={download}>
               <Download {...icon} />
               {t("receipt.download")}
