@@ -513,6 +513,7 @@
   "migration.heading": "Move part of your position",
   "migration.intro": "Choose a source position and a destination vault. The withdrawal, conversions and deposit happen together.",
   "migration.route": "Source and destination vault",
+  "migration.route_explanation": "A migration must move shares to a different vault. Sending shares back to the source vault would not change your position, so it is not a supported destination.",
   "migration.shares": "Source shares to move",
   "migration.source": "Source vault",
   "migration.destination": "Destination vault",

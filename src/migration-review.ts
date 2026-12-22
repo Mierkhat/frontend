@@ -9,8 +9,18 @@ type ReviewBinding = {
 type RouteBinding = {
   epoch: string;
   profileHash: string;
-  migration?: unknown;
+  profile: { vault: { address: string } };
+  migration?: { destination: { address: string } };
 };
+
+export function isDistinctMigrationRoute(
+  bundle: Pick<RouteBinding, "profile" | "migration">,
+): boolean {
+  return (
+    !!bundle.migration &&
+    bundle.profile.vault.address !== bundle.migration.destination.address
+  );
+}
 
 export function isCurrentMigrationReview(
   review: ReviewBinding,
@@ -18,7 +28,7 @@ export function isCurrentMigrationReview(
   owner: string,
 ): boolean {
   return (
-    !!bundle.migration &&
+    isDistinctMigrationRoute(bundle) &&
     !!review.draft.intent.migration &&
     review.draft.epoch === bundle.epoch &&
     review.draft.intent.profile_hash === bundle.profileHash &&
