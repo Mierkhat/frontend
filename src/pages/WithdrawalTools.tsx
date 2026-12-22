@@ -11,6 +11,7 @@ import { Busy, ErrorNotice, PageHeading } from "../components/Shared.js";
 import { WithdrawalReadiness } from "../components/WithdrawalReadiness.js";
 import { validateAmount } from "../validation.js";
 import {
+  WATCH_STORAGE_KEY,
   readWatchAccess,
   removeWatchAccess,
   readWatch,
@@ -231,7 +232,10 @@ export function Alerts() {
   const notified = useRef(new Set<string>()), mounted = useRef(true),
     generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>());
   async function refresh() {
-    if (readFlight.current || actionFlight.current.size) return;
+    if (readFlight.current || actionFlight.current.size) {
+      queuedRefresh.current = true;
+      return;
+    }
     readFlight.current = true;
     const state = browserNotificationState();
     if (mounted.current) {
@@ -266,7 +270,14 @@ export function Alerts() {
   useEffect(() => {
     mounted.current = true; void refresh();
     const timer = setInterval(() => void refresh(), 30000);
-    return () => { mounted.current = false; generation.current++; clearInterval(timer); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === WATCH_STORAGE_KEY || event.key === null) void refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mounted.current = false; generation.current++; clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function action(a: WatchAccess, op: string, body: unknown = {}) {
     if (actionFlight.current.has(a.id)) return;
@@ -285,9 +296,12 @@ export function Alerts() {
         setActions(new Set(actionFlight.current)); setBusy(false);
         setConfirmRemove(current => (current === a.id ? null : current));
         // Wait for any invalidated read before publishing a refreshed list.
-        if (completed) {
+        if (completed || queuedRefresh.current) {
           if (readFlight.current) queuedRefresh.current = true;
-          else await refresh();
+          else {
+            queuedRefresh.current = false;
+            await refresh();
+          }
         }
       }
     }

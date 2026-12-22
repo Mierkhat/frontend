@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MierkhatError } from "@mierkhat/sdk";
-import { WatchButton, readWatchAccess } from "./components/Watches.js";
+import { WATCH_STORAGE_KEY, WatchButton, readWatchAccess } from "./components/Watches.js";
 import { Alerts } from "./pages/WithdrawalTools.js";
 import { bundles, request } from "./api.js";
 import { t } from "./copy.js";
@@ -19,7 +19,7 @@ beforeEach(() => {
   localStorage.clear(); vi.resetAllMocks();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(() => root.unmount()); host.remove(); });
+afterEach(async () => { await act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 const props = { owner: "owner", bundle: bundles[0]!, shares: "100", minimum: "10", kind: "exit" as const };
 it("serializes concurrent admissions, preserves both capabilities and ignores duplicate clicks", async () => {
   let resolve!: (v: unknown) => void;
@@ -50,6 +50,75 @@ it("explains the 20 alert limit before creating a remote alert", async () => {
   await act(async () => host.querySelector("button")!.click());
   expect(request).not.toHaveBeenCalled();
   expect(host.textContent).toContain(t("watch.limit"));
+});
+it("reports blocked storage without exposing an access key in the UI or console", async () => {
+  const key = "a".repeat(64);
+  const href = location.href;
+  localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{ id: id(1), key }]));
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new DOMException(`Storage blocked for ${key}`);
+  });
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+  await act(() => root.render(createElement(Alerts)));
+  expect(host.textContent).toContain(t("watch.storage"));
+  expect(host.innerHTML).not.toContain(key);
+  expect(location.href).toBe(href);
+  expect(consoleError).not.toHaveBeenCalled();
+  expect(consoleWarn).not.toHaveBeenCalled();
+  expect(consoleLog).not.toHaveBeenCalled();
+});
+it("refreshes alerts after another tab adds or removes a watch without re-admitting it", async () => {
+  const keys = ["a", "b"].map(char => char.repeat(64));
+  const access = (n: number) => ({ id: id(n), key: keys[n - 1]! });
+  const state = (n: number) => ({
+    watch: {
+      id: id(n), epoch: props.bundle.epoch, kind: "exit", minimum_raw: "10",
+      expires_at: new Date().toISOString(), observation: null,
+    },
+    notifications: [],
+  });
+  localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify([access(1)]));
+  vi.mocked(request)
+    .mockResolvedValueOnce(state(1))
+    .mockResolvedValueOnce(state(1))
+    .mockResolvedValueOnce(state(2))
+    .mockResolvedValueOnce(state(2));
+  await act(() => root.render(createElement(Alerts)));
+  await act(async () => { await Promise.resolve(); });
+  expect(host.querySelectorAll(".watch-card")).toHaveLength(1);
+
+  const added = [access(1), access(2)];
+  localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify(added));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", {
+      key: WATCH_STORAGE_KEY,
+      newValue: JSON.stringify(added),
+    }));
+  });
+  expect(host.querySelectorAll(".watch-card")).toHaveLength(2);
+  expect(readWatchAccess()).toEqual(added);
+
+  const remaining = [access(2)];
+  localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify(remaining));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", {
+      key: WATCH_STORAGE_KEY,
+      newValue: JSON.stringify(remaining),
+    }));
+  });
+  expect(host.querySelectorAll(".watch-card")).toHaveLength(1);
+  expect(readWatchAccess()).toEqual(remaining);
+  expect(vi.mocked(request).mock.calls.map(([path]) => path)).toEqual([
+    `/watches/${id(1)}`,
+    `/watches/${id(1)}`,
+    `/watches/${id(2)}`,
+    `/watches/${id(2)}`,
+  ]);
+  expect(vi.mocked(request).mock.calls.every(([path]) => path !== "/watches")).toBe(true);
+  expect(host.innerHTML).not.toContain(keys[0]!);
+  expect(host.innerHTML).not.toContain(keys[1]!);
 });
 it("shows initial alert loading and recovers a failed remove action", async () => {
   localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{id:id(1),key:"a".repeat(64)}]));
