@@ -44,6 +44,31 @@ it("bounds timer and manual refreshes while a network read is pending", async ()
   await act(async () => { vi.advanceTimersByTime(15000); });
   expect(api.network).toHaveBeenCalledTimes(2);
 });
+it("rechecks after reconnecting and labels retained data stale after a failed check", async () => {
+  vi.mocked(api.network)
+    .mockResolvedValueOnce(snapshot(12345))
+    .mockRejectedValueOnce(Error("network unavailable"))
+    .mockResolvedValueOnce(snapshot(23456));
+  await act(() => root.render(createElement(App)));
+  await act(async () => {});
+  expect(host.textContent).toContain("Fresh check complete");
+  expect(host.textContent).toContain("12345");
+
+  await act(async () => {
+    vi.advanceTimersByTime(15000);
+    await Promise.resolve();
+  });
+  expect(host.textContent).toContain("Latest check failed; showing last known data");
+  expect(host.textContent).toContain("12345");
+
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await Promise.resolve();
+  });
+  expect(api.network).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toContain("Fresh check complete");
+  expect(host.textContent).toContain("23456");
+});
 it("ignores an obsolete success or failure after effect teardown and restart", async () => {
   let resolveOld!: (n: NetworkState) => void, rejectOld!: (e: Error) => void;
   vi.mocked(api.network)
