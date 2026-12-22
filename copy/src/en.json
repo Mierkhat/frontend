@@ -541,6 +541,8 @@
   "migration.receipt": "The destination vault shares and any refunds are confirmed on Stellar.",
   "watch.action": "Watch these conditions",
   "watch.created": "Watch saved. Updates appear in Alerts.",
+  "watch.duplicate": "These exact conditions are already watched in this browser.",
+  "watch.duplicate_open": "Open the existing watch in Alerts",
   "watch.heading": "Your withdrawal alerts",
   "watch.intro": "Keep an eye on a withdrawal or vault move. We check the conditions; you decide whether to sign.",
   "watch.note": "Alerts last seven days. New checks depend on the service being online. Each alert describes a recent check, not a guaranteed future result.",
