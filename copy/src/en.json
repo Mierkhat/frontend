@@ -32,6 +32,7 @@
   "network.local": "Local network",
   "network.wrong": "This app uses Stellar testnet. Switch Freighter to that network, then reconnect.",
   "network.recheck": "Check network again",
+  "network.offline_hint": "Your browser reports no connection. This is only a connectivity hint; a pending transaction is not considered failed and will be checked when you reconnect.",
   "action.heading": "Withdraw from the vault",
   "action.intro": "Enter the shares you want to redeem and the minimum amount you want back. Those amounts become requirements of the transaction.",
   "action.boundary": "The withdrawal and swaps complete together",

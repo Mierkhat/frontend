@@ -55,6 +55,7 @@ const bundle = bundles.find((b) => b.environment === "testnet");
 export function App() {
   const [network, setNetwork] = useState<NetworkState>(),
     [networkError, setNetworkError] = useState<unknown>(),
+    [offline, setOffline] = useState(() => navigator.onLine === false),
     [identity, setIdentity] = useState<WalletIdentity>(),
     [walletError, setWalletError] = useState<unknown>(),
     [walletPicker, setWalletPicker] = useState(false),
@@ -73,8 +74,9 @@ export function App() {
     if (path === "/" && location.hash === "#conditions")
       document.getElementById("conditions")?.scrollIntoView({ block: "start" });
   }, [path]);
-  const refresh = useCallback(() => {
-    if (networkRequest.current) return networkRequest.current;
+  const refresh = useCallback((force = false) => {
+    if (networkRequest.current && !force) return networkRequest.current;
+    if (force) networkGeneration.current++;
     const generation = networkGeneration.current;
     const request = (async () => {
       try {
@@ -94,6 +96,19 @@ export function App() {
     });
     return request;
   }, []);
+  useEffect(() => {
+    const handleOffline = () => setOffline(true);
+    const handleOnline = () => {
+      setOffline(false);
+      if (path === "/") void refresh(true);
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [path, refresh]);
   useEffect(() => {
     if (path !== "/") return;
     void refresh();
@@ -349,6 +364,11 @@ export function App() {
           required={t("network.testnet")}
           onRecheck={() => void recheckNetwork()}
         />
+      )}
+      {offline && (
+        <div className="notice offline-notice" role="status" aria-live="polite">
+          <p>{t("network.offline_hint")}</p>
+        </div>
       )}
       <Suspense fallback={<main id="main" className="wrap standard-page"><Busy /></main>}>
         <ChunkLoadContext.Provider value={reportChunkFailure}>
