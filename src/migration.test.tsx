@@ -2,7 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountState, MigrationQuote, Review } from "@mierkhat/sdk";
+import {
+  formatAmount,
+  type AccountState,
+  type MigrationQuote,
+  type Review,
+} from "@mierkhat/sdk";
 import { Migration } from "./pages/Migration.js";
 import { api, migrationBundles } from "./api.js";
 
@@ -135,6 +140,46 @@ function button(text: string): HTMLButtonElement | undefined {
 }
 
 describe("Migration route guard: stale quote from a changed route", () => {
+  it("exposes each exact refund with its token label inside a keyboard-operable disclosure", async () => {
+    const refundTokens = bundleA.tokens.slice(0, 2);
+    vi.mocked(api.account).mockResolvedValue(funded());
+    vi.mocked(api.migrationQuote).mockResolvedValue({
+      ...makeQuote(),
+      refundsRaw: ["1234", "5678"],
+      refundAssets: refundTokens.map((token) => token.address),
+    });
+
+    await act(() =>
+      root.render(createElement(Migration, { identity, connect: async () => {} })),
+    );
+    const amountInput = host.querySelector<HTMLInputElement>("input")!;
+    await act(() => setInputValue(amountInput, "100"));
+    await act(() => button("Check this move")!.click());
+
+    const disclosure = host.querySelector<HTMLDetailsElement>(
+      ".migration-quote details",
+    )!;
+    const summary = disclosure.querySelector("summary")!;
+    expect(disclosure.open).toBe(false);
+    await act(async () => summary.click());
+    expect(disclosure.open).toBe(true);
+
+    const refundRows = Array.from(
+      disclosure.querySelectorAll(".migration-refunds > div"),
+    );
+    expect(refundRows).toHaveLength(2);
+    refundRows.forEach((row, index) => {
+      const token = refundTokens[index]!;
+      expect(row.querySelector("dt")?.textContent).toBe(
+        `Refund in ${token.symbol}`,
+      );
+      expect(row.querySelector("dd")?.textContent).toContain(
+        formatAmount(index === 0 ? "1234" : "5678", token.decimals),
+      );
+      expect(row.querySelector("dd")?.textContent).toContain(token.symbol);
+    });
+  });
+
   it("shows the quote panel and enables the review button for the active route", async () => {
     vi.mocked(api.account).mockResolvedValue(funded());
     vi.mocked(api.migrationQuote).mockResolvedValue(makeQuote());

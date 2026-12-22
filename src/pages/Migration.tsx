@@ -514,16 +514,26 @@ export function Migration({
                             );
                           })}
                           <h3>{t("migration.refund")}</h3>
-                          {quote.refundsRaw.map((v, i) => {
-                            const token = b.tokens.find(
-                              (t) => t.address === quote.refundAssets[i],
-                            )!;
-                            return (
-                              <p key={token.address}>
-                                {formatAmount(v, token.decimals)} {token.symbol}
-                              </p>
-                            );
-                          })}
+                          <dl className="tool-facts migration-refunds">
+                            {quote.refundsRaw.map((v, i) => {
+                              const token = b.tokens.find(
+                                (t) => t.address === quote.refundAssets[i],
+                              )!;
+                              return (
+                                <div key={token.address}>
+                                  <dt>
+                                    {t("migration.refund_token", {
+                                      token: token.symbol,
+                                    })}
+                                  </dt>
+                                  <dd>
+                                    {formatAmount(v, token.decimals)}{" "}
+                                    {token.symbol}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
                         </details>
                         <div className="tool-actions">
                           <button

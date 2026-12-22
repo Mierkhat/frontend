@@ -530,6 +530,7 @@
   "migration.settlement": "Internal conversion token",
   "migration.deposit": "Deposit into destination",
   "migration.refund": "Returned to your wallet",
+  "migration.refund_token": "Refund in {token}",
   "migration.refund_note": "Any conversion surplus or unused deposit assets return to your wallet. Existing balances are preserved.",
   "migration.guarantee": "Receive at least the reviewed destination shares or the whole action reverts. A failed transaction can still cost network fees.",
   "migration.scope": "These routes use the listed testnet vaults. Strategy and queued positions need their own reviewed integration.",
