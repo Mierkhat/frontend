@@ -552,6 +552,8 @@
   "watch.seen": "Mark as read",
   "watch.open": "Review this action",
   "watch.refresh": "Refresh alerts",
+  "watch.retry": "Retry this alert check",
+  "watch.retrying": "Checking this alert",
   "watch.met": "Your conditions passed a fresh check.",
   "watch.unmet": "Your conditions have not been met.",
   "watch.unknown": "We could not check these conditions.",
