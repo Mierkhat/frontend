@@ -44,6 +44,11 @@ function records(): RecoveryRecord[] {
     return [];
   }
 }
+
+export function isActivityStorageKey(key: string | null): boolean {
+  return key === null || /^mierkhat\.(pending|terminal)\./.test(key);
+}
+
 export type ReceiptVerificationKind =
   | "decoded"
   | "confirmed_no_metadata"
@@ -87,7 +92,16 @@ export function Activity() {
     }>();
   useEffect(() => {
     const timer = setInterval(() => setItems(records()), 3000);
-    return () => clearInterval(timer);
+    const onStorage = (event: StorageEvent) => {
+      if (isActivityStorageKey(event.key)) {
+        setItems(records());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function copyHash(targetHash: string) {
     try {
@@ -340,6 +354,33 @@ export function ReceiptPage({
       mountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!valid) return;
+    const onStorage = (event: StorageEvent) => {
+      if (!isActivityStorageKey(event.key)) return;
+      if (
+        event.key !== null &&
+        !event.key.endsWith(`.${hash}`)
+      ) {
+        return;
+      }
+      const updated = records().find((r) => r.hash === hash);
+      if (!updated) return;
+      setObservation((prior) => {
+        if (isTerminalObservation(prior)) return prior;
+        if (updated.terminal) terminalRef.current = true;
+        if (!updated.terminal && updated.state) terminalRef.current = false;
+        return {
+          hash,
+          state: updated.state ?? (updated.terminal ? "succeeded" : "recorded"),
+          observedAt: prior?.observedAt ?? updated.createdAt,
+          receipt: prior?.receipt,
+        };
+      });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [hash, valid]);
   useEffect(() => {
     if (!valid) return;
     terminalRef.current = false;
