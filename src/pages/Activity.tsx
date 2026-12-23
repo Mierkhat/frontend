@@ -423,6 +423,15 @@ export function ReceiptPage({
       observation?.receipt?.profileHash === bundle.profileHash
         ? observation.receipt
         : undefined,
+    confirmed = success || failed,
+    publicLedger =
+      confirmed
+        ? receipt?.ledger ?? observation?.ledger
+        : undefined,
+    publicTimestamp =
+      confirmed && receipt?.timestamp
+        ? new Date(Number(receipt.timestamp) * 1000)
+        : undefined,
     verification = classifyReceiptVerification(observation, Boolean(receipt)),
     verificationCopyKey: CopyKey =
       verification === "decoded"
@@ -552,12 +561,21 @@ export function ReceiptPage({
             <dt>{t("receipt.verification_label")}</dt>
             <dd data-verification={verification}>{t(verificationCopyKey)}</dd>
           </div>
-          {observation?.ledger && (
+          {publicLedger !== undefined && (
             <div>
-              <dt>{t("receipt.ledger")}</dt>
-              <dd>{observation.ledger}</dd>
+              <dt>{t("receipt.public_ledger")}</dt>
+              <dd data-public-ledger={publicLedger}>{publicLedger}</dd>
             </div>
           )}
+          {publicTimestamp &&
+            Number.isFinite(publicTimestamp.getTime()) && (
+              <div>
+                <dt>{t("receipt.public_timestamp")}</dt>
+                <dd data-public-timestamp={receipt?.timestamp}>
+                  {publicTimestamp.toLocaleString()}
+                </dd>
+              </div>
+            )}
           {observation?.actualFee && (
             <div>
               <dt>{t("fee.actual")}</dt>
