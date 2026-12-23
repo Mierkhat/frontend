@@ -312,6 +312,7 @@ export function ReceiptPage({
     [autoRefresh, setAutoRefresh] = useState(true),
     [error, setError] = useState<unknown>(),
     inFlight = useRef(false),
+    statusAbort = useRef<AbortController | undefined>(undefined),
     terminalRef = useRef(false),
     mountedRef = useRef(true);
   const valid = hashSchema.safeParse(hash).success;
@@ -338,6 +339,8 @@ export function ReceiptPage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      statusAbort.current?.abort();
+      statusAbort.current = undefined;
     };
   }, []);
   useEffect(() => {
@@ -352,11 +355,13 @@ export function ReceiptPage({
   const fetchStatus = useCallback(async (): Promise<Observation | undefined> => {
     if (!valid || inFlight.current) return undefined;
     inFlight.current = true;
+    const abort = new AbortController();
+    statusAbort.current = abort;
     setChecking(true);
     setError(undefined);
     try {
-      const o = await api.status(hash);
-      if (!mountedRef.current) return undefined;
+      const o = await api.status(hash, undefined, abort.signal);
+      if (!mountedRef.current || abort.signal.aborted) return undefined;
       let resolved: Observation = o;
       setObservation((prior) => {
         resolved = isTerminalObservation(prior) ? prior! : o;
@@ -370,11 +375,12 @@ export function ReceiptPage({
       } catch {}
       return resolved;
     } catch (e) {
-      if (mountedRef.current) {
+      if (mountedRef.current && !abort.signal.aborted) {
         setError(e);
       }
       return undefined;
     } finally {
+      if (statusAbort.current === abort) statusAbort.current = undefined;
       inFlight.current = false;
       if (mountedRef.current) {
         setChecking(false);

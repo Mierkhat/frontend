@@ -52,16 +52,49 @@ function parseRetryAfter(value: string | null): number | undefined {
   const seconds = Math.ceil((timestamp - Date.now()) / 1000);
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
+function combineSignals(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(45000);
+  if (!signal) return timeout;
+  const any = (
+    AbortSignal as unknown as {
+      any?: (signals: AbortSignal[]) => AbortSignal;
+    }
+  ).any;
+  if (typeof any === "function") return any.call(AbortSignal, [signal, timeout]);
+  const controller = new AbortController();
+  function cleanup() {
+    signal!.removeEventListener("abort", onCaller);
+    timeout.removeEventListener("abort", onTimeout);
+  }
+  function abort(source: AbortSignal) {
+    cleanup();
+    controller.abort(source.reason);
+  }
+  function onCaller() {
+    abort(signal!);
+  }
+  function onTimeout() {
+    abort(timeout);
+  }
+  if (signal.aborted) onCaller();
+  else if (timeout.aborted) onTimeout();
+  else {
+    signal.addEventListener("abort", onCaller, { once: true });
+    timeout.addEventListener("abort", onTimeout, { once: true });
+  }
+  return controller.signal;
+}
 export async function request<T>(
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const r = await fetch("/v1" + path, {
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json", ...headers },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(45000),
+    signal: combineSignals(signal),
   });
   if (!r.ok) {
     let code: string | undefined;
@@ -97,42 +130,66 @@ export async function request<T>(
   return r.json() as Promise<T>;
 }
 export const api = {
-  readiness: (owner: string, epoch: string) =>
-    request<WithdrawalReadiness>("/withdrawals/readiness", { owner, epoch }),
+  readiness: (owner: string, epoch: string, signal?: AbortSignal) =>
+    request<WithdrawalReadiness>(
+      "/withdrawals/readiness",
+      { owner, epoch },
+      undefined,
+      signal,
+    ),
   plan: (
     owner: string,
     epoch: string,
     targetRaw: string,
     movementBps: number,
+    signal?: AbortSignal,
   ) =>
-    request<WithdrawalPlan>("/withdrawals/plan", {
-      owner,
-      epoch,
-      targetRaw,
-      movementBps,
-    }),
+    request<WithdrawalPlan>(
+      "/withdrawals/plan",
+      {
+        owner,
+        epoch,
+        targetRaw,
+        movementBps,
+      },
+      undefined,
+      signal,
+    ),
   migrationQuote: (
     owner: string,
     epoch: string,
     sharesRaw: string,
     movementBps: number,
+    signal?: AbortSignal,
   ) =>
-    request<MigrationQuote>("/migrations/quote", {
-      owner,
-      epoch,
-      sharesRaw,
-      movementBps,
-    }),
-  network: () => request<NetworkState>("/network"),
-  account: (owner: string, epoch?: string) =>
+    request<MigrationQuote>(
+      "/migrations/quote",
+      {
+        owner,
+        epoch,
+        sharesRaw,
+        movementBps,
+      },
+      undefined,
+      signal,
+    ),
+  network: (signal?: AbortSignal) =>
+    request<NetworkState>("/network", undefined, undefined, signal),
+  account: (owner: string, epoch?: string, signal?: AbortSignal) =>
     request<AccountState>(
       "/accounts/" +
         encodeURIComponent(owner) +
         (epoch ? "?epoch=" + encodeURIComponent(epoch) : ""),
+      undefined,
+      undefined,
+      signal,
     ),
-  positions: (owner: string) =>
+  positions: (owner: string, signal?: AbortSignal) =>
     request<PositionsState>(
       "/accounts/" + encodeURIComponent(owner) + "/positions",
+      undefined,
+      undefined,
+      signal,
     ),
   fund: (owner: string) => request<AccountState>("/testnet/fund", { owner }),
   faucet: (owner: string, epoch?: string) =>
@@ -140,12 +197,20 @@ export const api = {
       "/testnet/faucet",
       { owner, epoch },
     ),
-  quote: (owner: string, shares: string, epoch?: string) =>
-    request<ExitQuote>("/exit/quote", { owner, shares, epoch }),
+  quote: (owner: string, shares: string, epoch?: string, signal?: AbortSignal) =>
+    request<ExitQuote>(
+      "/exit/quote",
+      { owner, shares, epoch },
+      undefined,
+      signal,
+    ),
   prepare: (d: ExitDraft) => request<Review>("/exit/prepare", d),
-  review: (id: string, environment = "testnet") =>
+  review: (id: string, environment = "testnet", signal?: AbortSignal) =>
     request<Review>(
       `/reviews/${encodeURIComponent(id)}?environment=${environment}`,
+      undefined,
+      undefined,
+      signal,
     ),
   submit: (a: SignedAttempt) =>
     request<{ hash: string }>(
@@ -166,14 +231,20 @@ export const api = {
   status: async (
     hash: string,
     environment = "testnet",
+    signal?: AbortSignal,
   ): Promise<Observation> => {
     try {
       return await request<Observation>(
         `/transactions/${hash}?environment=${environment}`,
+        undefined,
+        undefined,
+        signal,
       );
     } catch (e) {
       if (!(e instanceof MierkhatError) || !e.retryable) throw e;
     }
+    if (signal?.aborted)
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
     const b = knownDeployments.find((b) => b.environment === environment);
     if (!b) throw new MierkhatError("Environment", "network.wrong");
     const fallback = await decodeKnownReceipt(

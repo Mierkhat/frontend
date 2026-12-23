@@ -68,12 +68,21 @@ it("clears stale validation when the amount is deliberately emptied", async () =
 it("ignores an old owner's delayed balance and never calls the parent after unmount", async () => {
   const b = bundles[0]!;
   let oldResolve!: (a: AccountState) => void, newResolve!: (a: AccountState) => void;
-  vi.mocked(api.account).mockImplementationOnce(() => new Promise(resolve => { oldResolve = resolve; }))
-    .mockImplementationOnce(() => new Promise(resolve => { newResolve = resolve; }));
+  const signals: AbortSignal[] = [];
+  vi.mocked(api.account).mockImplementationOnce((_owner, _epoch, signal) => {
+      signals.push(signal!);
+      return new Promise(resolve => { oldResolve = resolve; });
+    })
+    .mockImplementationOnce((_owner, _epoch, signal) => {
+      signals.push(signal!);
+      return new Promise(resolve => { newResolve = resolve; });
+    });
   const changed = vi.fn();
   const props = { bundle: b, connect: async () => {}, disconnect: () => {}, mode: "deposit" as const, onModeChange: () => {}, onAccountChange: changed };
   await act(() => root.render(createElement(Workspace, { ...props, identity: { address: "old", networkPassphrase: b.networkPassphrase } })));
   await act(() => root.render(createElement(Workspace, { ...props, identity: { address: "new", networkPassphrase: b.networkPassphrase } })));
+  expect(signals[0]!.aborted).toBe(true);
+  expect(signals[1]!.aborted).toBe(false);
   await act(async () => { oldResolve({ owner: "old", funded: true, tokens: [], sharesRaw: "100" } as unknown as AccountState); });
   expect(changed).not.toHaveBeenCalled();
   expect(api.account).toHaveBeenCalledTimes(2);

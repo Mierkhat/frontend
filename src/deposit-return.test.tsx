@@ -127,7 +127,11 @@ it("reads fresh account data and discards stale review state on return", async (
       }),
     );
   });
-  expect(api.account).toHaveBeenCalledWith(owner, bundle.epoch);
+  expect(api.account).toHaveBeenCalledWith(
+    owner,
+    bundle.epoch,
+    expect.any(AbortSignal),
+  );
   expect(changed).toHaveBeenCalledWith(fresh, bundle);
   expect(changed).not.toHaveBeenCalledWith(stale, bundle);
   expect(sessionStorage.getItem("mierkhat.watchReview")).toBeNull();
