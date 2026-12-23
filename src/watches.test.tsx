@@ -19,7 +19,7 @@ beforeEach(() => {
   localStorage.clear(); vi.resetAllMocks();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(() => root.unmount()); host.remove(); });
+afterEach(async () => { await act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 const props = { owner: "owner", bundle: bundles[0]!, shares: "100", minimum: "10", kind: "exit" as const };
 it("serializes concurrent admissions, preserves both capabilities and ignores duplicate clicks", async () => {
   let resolve!: (v: unknown) => void;
@@ -50,6 +50,24 @@ it("explains the 20 alert limit before creating a remote alert", async () => {
   await act(async () => host.querySelector("button")!.click());
   expect(request).not.toHaveBeenCalled();
   expect(host.textContent).toContain(t("watch.limit"));
+});
+it("reports blocked storage without exposing an access key in the UI or console", async () => {
+  const key = "a".repeat(64);
+  const href = location.href;
+  localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{ id: id(1), key }]));
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new DOMException(`Storage blocked for ${key}`);
+  });
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+  await act(() => root.render(createElement(Alerts)));
+  expect(host.textContent).toContain(t("watch.storage"));
+  expect(host.innerHTML).not.toContain(key);
+  expect(location.href).toBe(href);
+  expect(consoleError).not.toHaveBeenCalled();
+  expect(consoleWarn).not.toHaveBeenCalled();
+  expect(consoleLog).not.toHaveBeenCalled();
 });
 it("shows initial alert loading and recovers a failed remove action", async () => {
   localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{id:id(1),key:"a".repeat(64)}]));
