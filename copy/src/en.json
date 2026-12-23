@@ -106,6 +106,8 @@
   "receipt.heading": "Transaction receipt",
   "receipt.hash": "Transaction hash",
   "receipt.ledger": "Ledger that confirmed it",
+  "receipt.public_ledger": "Public ledger reference",
+  "receipt.public_timestamp": "Public receipt time",
   "receipt.details": "Inspect the transaction",
   "receipt.download": "Save receipt as JSON",
   "receipt.unresolved": "The available network services haven't confirmed this hash. Keep checking it before creating another withdrawal.",
