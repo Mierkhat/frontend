@@ -2,7 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AccountState, WithdrawalReadiness } from "@mierkhat/sdk";
+import type { AccountState, ExitQuote, WithdrawalReadiness } from "@mierkhat/sdk";
 import { api, bundles } from "./api.js";
 import { t } from "./copy.js";
 import { Workspace } from "./pages/Workspace.js";
@@ -11,7 +11,7 @@ vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
   return {
     ...real,
-    api: { ...real.api, account: vi.fn(), readiness: vi.fn() },
+    api: { ...real.api, account: vi.fn(), readiness: vi.fn(), quote: vi.fn() },
   };
 });
 
@@ -35,13 +35,18 @@ afterEach(async () => {
   host.remove();
 });
 
-function account(balanceRaw: string) {
+function account(
+  balanceRaw: string,
+  sharesRaw = "10000000",
+  accountOwner = owner,
+  selectedBundle = bundle,
+) {
   return {
-    owner,
+    owner: accountOwner,
     funded: true,
-    sharesRaw: "10000000",
+    sharesRaw,
     nativeBalanceRaw: "1000000000",
-    tokens: bundle.tokens.map(token => ({
+    tokens: selectedBundle.tokens.map(token => ({
       address: token.address,
       decimals: token.decimals,
       balanceRaw,
@@ -69,6 +74,18 @@ async function renderHarness(initialMode: "exit" | "deposit" = "exit") {
   await act(async () => {
     root.render(createElement(Harness, { initialMode }));
   });
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!
+    .set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function buttonNamed(name: string) {
+  return [...host.querySelectorAll("button")].find(
+    button => button.textContent?.trim() === name,
+  )!;
 }
 
 it("moves focus with arrow keys and keeps the panel ID associated with the focused tab", async () => {
@@ -189,4 +206,85 @@ it("keeps the focused tab, panel ID and typed bound stable during read-only refr
     host.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!.value,
   ).toBe("2.5");
   expect(host.textContent).not.toContain(t("review.heading"));
+});
+
+it("uses the selected owner's latest vault balance for Max, not a delayed prior selection", async () => {
+  const nextBundle = bundles[1]!;
+  const nextOwner = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWXY";
+  let resolveOld!: (value: AccountState) => void;
+  vi.mocked(api.account)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+    .mockResolvedValueOnce(account("10000000", "10000000", nextOwner, nextBundle))
+    .mockResolvedValueOnce(account("10000000", "25000000", nextOwner, nextBundle));
+
+  const props = {
+    connect: async () => {},
+    disconnect: () => {},
+    mode: "exit" as const,
+    onModeChange: () => {},
+    positionSelected: true,
+  };
+  await act(async () => {
+    root.render(createElement(Workspace, {
+      ...props,
+      bundle,
+      identity: { address: owner, networkPassphrase: bundle.networkPassphrase },
+    }));
+  });
+  await act(async () => {
+    root.render(createElement(Workspace, {
+      ...props,
+      bundle: nextBundle,
+      identity: {
+        address: nextOwner,
+        networkPassphrase: nextBundle.networkPassphrase,
+      },
+    }));
+  });
+  await act(async () => {
+    resolveOld(account("10000000", "99000000", owner, bundle));
+  });
+
+  await act(async () => buttonNamed(t("withdrawal.next")).click());
+  await act(async () => buttonNamed(t("action.max")).click());
+
+  expect(host.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!.value)
+    .toBe("2.5");
+  expect(api.account).toHaveBeenNthCalledWith(3, nextOwner, nextBundle.epoch);
+});
+
+it("keeps a typed minimum and clears the old quote when Max refreshes shares", async () => {
+  await renderHarness();
+  vi.mocked(api.quote).mockImplementation(async (_owner, sharesRaw) => ({
+    sharesRaw,
+    withdrawnRaw: bundle.profile.assets.map(() => sharesRaw),
+    swappedRaw: bundle.profile.assets.map(() => "0"),
+    receiveRaw: "9000000",
+    ledger: 123,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  }) as unknown as ExitQuote);
+
+  await act(async () => buttonNamed(t("withdrawal.next")).click());
+  const sharesInput = host.querySelector<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )!;
+  await act(async () => setInputValue(sharesInput, "1"));
+  await act(async () => buttonNamed(t("exit.quote")).click());
+  const minimumInput = [...host.querySelectorAll<HTMLInputElement>(
+    'input[inputmode="decimal"]',
+  )][1]!;
+  await act(async () => setInputValue(minimumInput, "0.4"));
+
+  vi.mocked(api.account).mockResolvedValue(account("10000000", "25000000"));
+  await act(async () => buttonNamed(t("action.max")).click());
+  expect(host.querySelector(".live-quote")).toBeNull();
+  expect(
+    host.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!.value,
+  ).toBe("2.5");
+
+  await act(async () => buttonNamed(t("exit.quote")).click());
+  expect(
+    [...host.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')][1]!
+      .value,
+  ).toBe("0.4");
 });
