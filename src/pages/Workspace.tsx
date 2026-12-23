@@ -144,7 +144,8 @@ export function Workspace({
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
     balanceRequest = useRef<Promise<AccountState> | undefined>(undefined);
-  const busyRef = useRef(false);
+  const busyRef = useRef(false),
+    workId = useRef(0);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
     undefined,
   );
@@ -169,11 +170,21 @@ export function Workspace({
     onLockChange?.(busy || signing || !!unsent);
   }, [busy, signing, unsent, onLockChange]);
   const owner = identity?.address,
+    networkPassphrase = identity?.networkPassphrase,
+    wrongNetwork =
+      !!identity && networkPassphrase !== bundle.networkPassphrase,
+    identityKey = `${owner ?? ""}\0${networkPassphrase ?? ""}`,
+    previousIdentity = useRef(identityKey),
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
     )!;
   const refresh = useCallback(async () => {
-    if (!owner || balanceRequest.current) return;
+    if (
+      !owner ||
+      networkPassphrase !== bundle.networkPassphrase ||
+      balanceRequest.current
+    )
+      return;
     const g = balanceGeneration.current;
     const request = api.account(owner, bundle.epoch);
     balanceRequest.current = request;
@@ -190,9 +201,19 @@ export function Workspace({
       if (balanceRequest.current === request) balanceRequest.current = undefined;
       if (g === balanceGeneration.current) setBalanceLoading(false);
     }
-  }, [owner, bundle.epoch, onAccountChange]);
+  }, [
+    owner,
+    networkPassphrase,
+    bundle.epoch,
+    bundle.networkPassphrase,
+    onAccountChange,
+  ]);
   useEffect(() => {
-    setAccount(initialAccount?.owner === owner ? initialAccount : undefined);
+    setAccount(
+      !wrongNetwork && initialAccount?.owner === owner
+        ? initialAccount
+        : undefined,
+    );
     setBalanceError(undefined);
     setBalanceLoading(false);
     void refresh();
@@ -206,7 +227,12 @@ export function Workspace({
       generation.current++;
       controller.current.invalidate();
     };
-  }, [refresh]);
+  }, [refresh, wrongNetwork]);
+  useEffect(() => {
+    if (previousIdentity.current === identityKey) return;
+    previousIdentity.current = identityKey;
+    invalidate();
+  }, [identityKey]);
   useEffect(() => {
     if (!freshAccountToken) return;
     balanceGeneration.current++;
@@ -264,7 +290,10 @@ export function Workspace({
   }, [owner, bundle.epoch]);
   function invalidate() {
     generation.current++;
+    workId.current++;
     controller.current.invalidate();
+    busyRef.current = false;
+    setBusy(false);
     setReview(undefined);
     setSetup(undefined);
     setConfirmed(false);
@@ -284,17 +313,22 @@ export function Workspace({
   }
   async function work(fn: () => Promise<void>) {
     if (prompt.current) return;
+    const id = ++workId.current;
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
       await fn();
     } catch (e) {
-      setError(e);
-      setErrorFocusRequest((request) => request + 1);
+      if (id === workId.current) {
+        setError(e);
+        setErrorFocusRequest((request) => request + 1);
+      }
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (id === workId.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
   const [fundCooldownSeconds, setFundCooldownSeconds] = useState<number>();
@@ -438,7 +472,10 @@ export function Workspace({
             trustAssets: [],
           },
           r = await api.setupPrepare(d, bundle.epoch);
-        verifySetup(r, d, bundle, await reviewLedger(reader, owner));
+        if (g !== generation.current) return;
+        const ledger = await reviewLedger(reader, owner);
+        if (g !== generation.current) return;
+        verifySetup(r, d, bundle, ledger);
         if (g === generation.current) setSetup(r);
         return;
       }
@@ -580,8 +617,10 @@ export function Workspace({
         );
       else await run();
     } catch (e) {
-      setError(e);
-      setErrorFocusRequest((request) => request + 1);
+      if (g === generation.current) {
+        setError(e);
+        setErrorFocusRequest((request) => request + 1);
+      }
     } finally {
       prompt.current = false;
       setSigning(false);
@@ -608,7 +647,11 @@ export function Workspace({
     });
   }
   const trusted = account?.funded && account.tokens.every((t) => t.trusted),
-    ready = !!identity && trusted && (mode !== "exit" || positionSelected),
+    ready =
+      !!identity &&
+      !wrongNetwork &&
+      trusted &&
+      (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
   return (
     <main id="main" className="workspace wrap">
