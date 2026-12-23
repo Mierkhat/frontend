@@ -1191,6 +1191,19 @@ svg {
   font-weight: 500;
   flex-shrink: 0;
 }
+.amount-field-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.amount-field-unit small {
+  margin: 0;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 .amount-field small {
   display: block;
   color: var(--muted);
