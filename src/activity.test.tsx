@@ -12,6 +12,7 @@ import {
   Activity,
   ReceiptPage,
   classifyReceiptVerification,
+  normalizeActivityHash,
 } from "./pages/Activity.js";
 import { shorten } from "./components/Shared.js";
 import { api, bundles } from "./api.js";
@@ -149,6 +150,26 @@ describe("Activity full hash copy action (#92)", () => {
     expect(alert?.textContent).toBe(
       t("activity.hash_copy_failed", { hash: shorten(PUBLIC_HASH) }),
     );
+  });
+});
+
+describe("Activity transaction hash lookup (#91)", () => {
+  it("normalizes whitespace before validating the hash length", () => {
+    expect(normalizeActivityHash(` ${PUBLIC_HASH} `)).toBe(PUBLIC_HASH);
+    expect(normalizeActivityHash(` ${PUBLIC_HASH}x `)).toBeUndefined();
+    expect(normalizeActivityHash(` ${"g".repeat(64)} `)).toBeUndefined();
+  });
+
+  it("does not truncate a pasted hash before surrounding whitespace is removed", async () => {
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+
+    const input = host.querySelector<HTMLInputElement>("#lookup-hash")!;
+    expect(input.maxLength).toBe(-1);
+    input.value = ` ${PUBLIC_HASH} `;
+    expect(input.value).toBe(` ${PUBLIC_HASH} `);
+    expect(normalizeActivityHash(input.value)).toBe(PUBLIC_HASH);
   });
 });
 

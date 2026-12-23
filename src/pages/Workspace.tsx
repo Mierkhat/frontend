@@ -331,6 +331,30 @@ export function Workspace({
       }
     }
   }
+  const [fundCooldownSeconds, setFundCooldownSeconds] = useState<number>();
+  async function fundTestnetXlm() {
+    setFundCooldownSeconds(undefined);
+    await work(async () => {
+      try {
+        await api.fund(assertAccount());
+        await refresh();
+      } catch (e) {
+        // Keep the draft inputs and wallet session intact on funding errors
+        // (including rate-limit cooldowns) so the user can retry in place.
+        if (
+          e instanceof MierkhatError &&
+          e.copyKey === "service.rate_limited" &&
+          "retryAfterSeconds" in e &&
+          typeof e.retryAfterSeconds === "number" &&
+          Number.isSafeInteger(e.retryAfterSeconds) &&
+          e.retryAfterSeconds > 0
+        ) {
+          setFundCooldownSeconds(e.retryAfterSeconds);
+        }
+        throw e;
+      }
+    });
+  }
   function assertAccount(): string {
     if (!identity || identity.networkPassphrase !== bundle.networkPassphrase)
       throw new MierkhatError("Identity", "network.wrong");
@@ -681,7 +705,7 @@ export function Workspace({
           <span className="balance-label">{t("workspace.shares")}</span>
           <strong className="share-balance">
             {account?.sharesRaw !== undefined
-              ? formatAmount(account.sharesRaw, bundle.shareDecimals)
+              ? formatAmount(account.sharesRaw, bundle.shareDecimals) + " " + t("app.shares_unit")
               : t(owner ? "common.loading_balance" : "workspace.load")}
           </strong>
           {account && <small>{t("balance.observed", { ledger: account.ledger })}</small>}
@@ -700,7 +724,7 @@ export function Workspace({
                   <b>{token.symbol}</b>
                   <span>
                     {value
-                      ? formatAmount(value.balanceRaw, token.decimals)
+                      ? formatAmount(value.balanceRaw, token.decimals) + " " + token.symbol
                       : t("common.unknown")}
                   </span>
                 </div>
@@ -710,7 +734,7 @@ export function Workspace({
               <div>
                 <span className="native-mark" aria-hidden="true" />
                 <b>{t("wallet.native")}</b>
-                <span>{formatAmount(account.nativeBalanceRaw, 7)}</span>
+                <span>{formatAmount(account.nativeBalanceRaw, 7)} {t("wallet.native")}</span>
               </div>
             )}
           </div>
@@ -965,15 +989,15 @@ export function Workspace({
                     <button
                       className="button secondary small"
                       disabled={busy || !account || account.funded}
-                      onClick={() =>
-                        void work(async () => {
-                          await api.fund(assertAccount());
-                          await refresh();
-                        })
-                      }
+                      onClick={() => void fundTestnetXlm()}
                     >
                       {t(account?.funded ? "setup.funded" : "setup.fund")}
                     </button>
+                    {fundCooldownSeconds !== undefined && !account?.funded && (
+                      <p className="fine-print" role="status">
+                        {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                      </p>
+                    )}
                     <button
                       className="button secondary small"
                       disabled={busy || !account?.funded || !!trusted}
@@ -1377,12 +1401,7 @@ export function Workspace({
                       <button
                         className="button secondary small"
                         disabled={busy || !account || account.funded}
-                        onClick={() =>
-                          void work(async () => {
-                            await api.fund(assertAccount());
-                            await refresh();
-                          })
-                        }
+                        onClick={() => void fundTestnetXlm()}
                       >
                         {account?.funded ? (
                           <Check {...icon} />
@@ -1391,6 +1410,11 @@ export function Workspace({
                         )}{" "}
                         {t(account?.funded ? "setup.funded" : "setup.fund")}
                       </button>
+                      {fundCooldownSeconds !== undefined && !account?.funded && (
+                        <p className="fine-print" role="status">
+                          {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                        </p>
+                      )}
                       <button
                         className="button secondary small"
                         disabled={busy || !account?.funded || !!trusted}
@@ -1430,3 +1454,6 @@ export function Workspace({
     </main>
   );
 }
+
+
+

@@ -70,6 +70,11 @@ function isTerminalObservation(observation: Observation | undefined): boolean {
   return observation?.state === "succeeded" || observation?.state === "failed";
 }
 
+export function normalizeActivityHash(value: string): string | undefined {
+  const normalized = value.trim().toLowerCase();
+  return hashSchema.safeParse(normalized).success ? normalized : undefined;
+}
+
 export function Activity() {
   const [items, setItems] = useState(records),
     [filter, setFilter] = useState("all"),
@@ -107,8 +112,8 @@ export function Activity() {
         className="hash-search"
         onSubmit={(e) => {
           e.preventDefault();
-          const h = hash.trim().toLowerCase();
-          if (!hashSchema.safeParse(h).success) {
+          const h = normalizeActivityHash(hash);
+          if (!h) {
             setInvalid(true);
             return;
           }
@@ -132,7 +137,6 @@ export function Activity() {
             aria-label={t("activity.hash_label")}
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? "lookup-error" : undefined}
-            maxLength={64}
           />
           <button className="button" type="submit">
             {t("activity.track")}

@@ -12,10 +12,10 @@ test("home defers task pages and a failed task import exposes a reload action", 
   expect(modules.some((url) => /\/(PositionsWorkspace|Migration|WithdrawalTools|Activity)-/.test(url))).toBe(false);
   await page.route("**/assets/PositionsWorkspace-*.js", (route) => route.abort());
   await page.goto("/app");
-  await expect(page.getByRole("heading", { name: t("common.unavailable"), exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: t("common.refresh"), exact: true })).toHaveAttribute("href", /\/app$/);
+  await expect(page.getByRole("heading", { name: t("route.chunk_heading"), exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("route.chunk_reload"), exact: true })).toBeVisible();
   await page.unroute("**/assets/PositionsWorkspace-*.js");
-  await page.getByRole("link", { name: t("common.refresh"), exact: true }).click();
+  await page.getByRole("button", { name: t("route.chunk_reload"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("workspace.ready") })).toBeVisible();
 });
 
