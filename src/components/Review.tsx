@@ -378,7 +378,7 @@ export function SetupPanel({
                 <div>
                   <dt>{t("deposit.minimum", { token: asset.symbol })}</dt>
                   <dd>
-                    {formatAmount(review.draft.minimumsRaw[i]!, asset.decimals)}
+                    {formatAmount(review.draft.minimumsRaw[i]!, asset.decimals)} {asset.symbol}
                   </dd>
                 </div>
               </dl>
