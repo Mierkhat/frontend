@@ -12,6 +12,7 @@ import {
   Activity,
   ReceiptPage,
   classifyReceiptVerification,
+  isActivityStorageKey,
   normalizeActivityHash,
 } from "./pages/Activity.js";
 import { shorten } from "./components/Shared.js";
@@ -53,6 +54,98 @@ afterEach(async () => {
     root.unmount();
   });
   host.remove();
+});
+
+describe("Activity storage changes from other tabs (#93)", () => {
+  it("refreshes relevant records promptly, keeps pending evidence unconfirmed, and does not duplicate the public hash", async () => {
+    const record: RecoveryRecord = {
+      environment: "testnet",
+      epoch: bundles[0]!.epoch,
+      hash: PUBLIC_HASH,
+      intentHash: "",
+      kind: "exit",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    seedPendingRecord(record);
+
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+
+    rememberObservation(
+      record,
+      {
+        hash: PUBLIC_HASH,
+        state: "pending",
+        observedAt: "2026-01-01T00:00:01.000Z",
+      },
+      localStorage,
+    );
+
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: `mierkhat.pending.testnet.${PUBLIC_HASH}`,
+          storageArea: localStorage,
+        }),
+      );
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+    expect(host.textContent).toContain(t("activity.pending_state"));
+    expect(host.textContent).not.toContain(t("activity.succeeded_state"));
+    expect(isActivityStorageKey("mierkhat.theme")).toBe(false);
+    expect(isActivityStorageKey("mierkhat.pending.testnet." + PUBLIC_HASH)).toBe(
+      true,
+    );
+  });
+
+  it("adds terminal evidence once and clears the activity view when storage is cleared", async () => {
+    const record: RecoveryRecord = {
+      environment: "testnet",
+      epoch: bundles[0]!.epoch,
+      hash: PUBLIC_HASH,
+      intentHash: "",
+      kind: "exit",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    seedPendingRecord(record);
+    rememberObservation(
+      record,
+      {
+        hash: PUBLIC_HASH,
+        state: "succeeded",
+        observedAt: "2026-01-01T00:00:02.000Z",
+      },
+      localStorage,
+    );
+
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: `mierkhat.terminal.testnet.${PUBLIC_HASH}`,
+          storageArea: localStorage,
+        }),
+      );
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+    expect(host.textContent).toContain(t("activity.succeeded_state"));
+
+    localStorage.clear();
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(0);
+    expect(host.textContent).toContain(t("activity.empty"));
+  });
 });
 
 describe("Activity full hash copy action (#92)", () => {
