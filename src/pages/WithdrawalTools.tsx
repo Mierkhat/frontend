@@ -227,11 +227,12 @@ export function Alerts() {
     [notificationFailed, setNotificationFailed] = useState(false),
     [permissionBusy, setPermissionBusy] = useState(false),
     [actions, setActions] = useState<Set<string>>(new Set()),
+    [rowRefreshes, setRowRefreshes] = useState<Set<string>>(new Set()),
     [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const notified = useRef(new Set<string>()), mounted = useRef(true),
-    generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>());
+    generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>()), rowRefreshFlight = useRef(new Set<string>());
   async function refresh() {
-    if (readFlight.current || actionFlight.current.size) return;
+    if (readFlight.current || actionFlight.current.size || rowRefreshFlight.current.size) return;
     readFlight.current = true;
     const state = browserNotificationState();
     if (mounted.current) {
@@ -261,6 +262,32 @@ export function Alerts() {
       readFlight.current = false;
       if (mounted.current && g === generation.current) setBusy(false);
       if (mounted.current && queuedRefresh.current && !actionFlight.current.size) { queuedRefresh.current = false; void refresh(); }
+    }
+  }
+  async function refreshRow(access: WatchAccess) {
+    if (rowRefreshFlight.current.has(access.id) || readFlight.current) return;
+    rowRefreshFlight.current.add(access.id);
+    setRowRefreshes(new Set(rowRefreshFlight.current));
+    try {
+      const state = await readWatch(access);
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, state } : row,
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, error } : row,
+          ),
+        );
+      }
+    } finally {
+      rowRefreshFlight.current.delete(access.id);
+      if (mounted.current) setRowRefreshes(new Set(rowRefreshFlight.current));
     }
   }
   useEffect(() => {
@@ -356,7 +383,7 @@ export function Alerts() {
       <div className="tool-actions">
         <button
           className="button secondary small"
-          disabled={busy || actions.size > 0}
+          disabled={busy || actions.size > 0 || rowRefreshes.size > 0}
           onClick={() => void refresh()}
         >
           {t("watch.refresh")}
@@ -443,11 +470,22 @@ export function Alerts() {
             : b?.tokens.find((t) => t.address === b.profile.settlement)
                 ?.decimals;
         return (
-          <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id)}>
+          <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id) || rowRefreshes.has(access.id)}>
             {actions.has(access.id) && <Busy label={t("watch.updating")} />}
             <h2>{b ? b.vaultName : t("watch.load_failed")}</h2>
             <ErrorNotice error={error} />
-            {!state && <h3>{t("watch.status_unavailable")}</h3>}
+              {!state && (
+                <>
+                  <h3>{t("watch.status_unavailable")}</h3>
+                  <button
+                    className="text-button"
+                    disabled={rowRefreshes.has(access.id)}
+                    onClick={() => void refreshRow(access)}
+                  >
+                    {t(rowRefreshes.has(access.id) ? "watch.retrying" : "watch.retry")}
+                  </button>
+                </>
+              )}
             {state && (
               <>
                 <h3>{outcomeCopy(state.watch.observation)}</h3>

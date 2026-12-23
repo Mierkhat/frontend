@@ -44,6 +44,33 @@ it("bounds timer and manual refreshes while a network read is pending", async ()
   await act(async () => { vi.advanceTimersByTime(15000); });
   expect(api.network).toHaveBeenCalledTimes(2);
 });
+it("shows offline as a hint and force-checks the network on reconnect", async () => {
+  let rejectInitial!: (error: Error) => void;
+  vi.mocked(api.network)
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectInitial = reject; }))
+    .mockResolvedValueOnce(snapshot(22222));
+  await act(() => root.render(createElement(App)));
+  expect(api.network).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(host.textContent).toContain(t("network.offline_hint"));
+  expect(host.querySelector('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
+
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(api.network).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain(t("network.offline_hint"));
+  expect(host.textContent).toContain("22222");
+
+  await act(async () => {
+    rejectInitial(new Error("obsolete offline request"));
+  });
+  expect(host.textContent).toContain("22222");
+  expect(host.textContent).not.toContain("obsolete offline request");
+});
 it("ignores an obsolete success or failure after effect teardown and restart", async () => {
   let resolveOld!: (n: NetworkState) => void, rejectOld!: (e: Error) => void;
   vi.mocked(api.network)
