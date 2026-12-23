@@ -116,6 +116,34 @@ it("filters alerts by status and sorts them by most recent check", async () => {
   cards = await choose("all");
   expect(cards).toHaveLength(4);
 });
+it("retries an unavailable alert row without replacing the other results", async () => {
+  localStorage.setItem("mierkhat.watches.v1", JSON.stringify([1, 2].map(n => ({ id: id(n), key: String(n).repeat(64) }))));
+  vi.mocked(request)
+    .mockResolvedValueOnce(watchState(1, { state: "met", checkedAt: "2026-02-01T00:00:00.000Z", reason: "test" }))
+    .mockRejectedValueOnce(new MierkhatError("Unavailable", "service.unavailable", true))
+    .mockResolvedValueOnce(watchState(2, { state: "unmet", checkedAt: "2026-03-01T00:00:00.000Z", reason: "test" }));
+  await act(() => root.render(createElement(Alerts)));
+  await act(async () => { await Promise.resolve(); });
+
+  const failedCard = Array.from(host.querySelectorAll(".watch-card")).find(card =>
+    card.textContent?.includes(t("watch.status_unavailable")),
+  )!;
+  expect(host.querySelectorAll(".watch-card")).toHaveLength(2);
+  await act(async () => {
+    Array.from(failedCard.querySelectorAll("button")).find(button =>
+      button.textContent === t("watch.retry"),
+    )!.click();
+    await Promise.resolve();
+  });
+
+  const cards = Array.from(host.querySelectorAll(".watch-card"));
+  expect(cards).toHaveLength(2);
+  expect(cards[0]!.textContent).toContain(t("watch.met"));
+  expect(cards[1]!.textContent).toContain(t("watch.unmet"));
+  expect(host.textContent).not.toContain(t("watch.status_unavailable"));
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(request).mock.calls[2]![0]).toBe("/watches/" + id(2));
+});
 it("keeps a changing alert usable without a signature prompt or watch access details", async () => {
   const key = "e".repeat(64);
   localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{ id: id(1), key }]));
