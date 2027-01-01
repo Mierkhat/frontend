@@ -492,12 +492,30 @@ describe("Versioned receipt JSON export (#96)", () => {
     expect(exported).not.toContain("secret");
   });
 
-  it("offers the versioned download for a pending observation and keeps it unconfirmed", async () => {
-    vi.mocked(api.status).mockResolvedValueOnce({
+  it.each([
+    ["succeeded", "decoded"],
+    ["succeeded", "confirmed_no_metadata"],
+    ["pending", "unconfirmed"],
+    ["unknown", "unconfirmed"],
+  ] as const)("downloads %s evidence with %s verification", async (state, verification) => {
+    const observation = {
       hash: PUBLIC_HASH,
-      state: "unknown",
+      state,
       observedAt: "2026-01-01T00:00:00.000Z",
-    });
+      signedXdr: "secret-envelope",
+      ...(verification === "decoded" && {
+        receipt: {
+          owner: PUBLIC_OWNER,
+          profileHash: bundle.profileHash,
+          ledger: 123456,
+          timestamp: "1700000000",
+          sharesSpent: "10000000",
+          received: "9500000",
+          signedXdr: "secret-nested-envelope",
+        },
+      }),
+    } as Observation;
+    vi.mocked(api.status).mockResolvedValueOnce(observation);
     const blobs: Blob[] = [];
     const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
       blobs.push(blob as Blob);
@@ -527,12 +545,14 @@ describe("Versioned receipt JSON export (#96)", () => {
       expect(blobs).toHaveLength(1);
       const data = JSON.parse(await blobs[0]!.text());
       expect(data.format).toBe(RECEIPT_EXPORT_FORMAT);
-      expect(data.observation.state).toBe("unknown");
-      expect(data.observation.receipt).toBeUndefined();
+      expect(data.observation.state).toBe(state);
+      if (verification === "decoded")
+        expect(data.observation.receipt.received).toBe("9500000");
+      else expect(data.observation.receipt).toBeUndefined();
       expect(JSON.stringify(data)).not.toContain("secret");
       expect(
         host.querySelector("[data-verification]")?.getAttribute("data-verification"),
-      ).toBe("unconfirmed");
+      ).toBe(verification);
     } finally {
       create.mockRestore();
       revoke.mockRestore();
