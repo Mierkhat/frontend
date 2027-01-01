@@ -248,6 +248,8 @@ describe("Receipt verification visibility (#94)", () => {
       receipt: {
         owner: PUBLIC_OWNER,
         profileHash: bundle.profileHash,
+        ledger: 123456,
+        timestamp: "1700000000",
         sharesSpent: "10000000",
         received: "9500000",
       } as Observation["receipt"],
@@ -261,6 +263,10 @@ describe("Receipt verification visibility (#94)", () => {
     const verification = host.querySelector("[data-verification]");
     expect(verification?.getAttribute("data-verification")).toBe("decoded");
     expect(verification?.textContent).toBe(t("receipt.verification_decoded"));
+    expect(host.querySelector("[data-public-ledger]")?.textContent).toBe("123456");
+    expect(host.querySelector("[data-public-timestamp]")?.textContent).toBe(
+      new Date(1700000000000).toLocaleString(),
+    );
   });
 
   it("renders confirmed without return metadata copy when confirmed without decoded guard receipt", async () => {
@@ -289,6 +295,7 @@ describe("Receipt verification visibility (#94)", () => {
     vi.mocked(api.status).mockResolvedValueOnce({
       hash: PUBLIC_HASH,
       state: "unknown",
+      ledger: 123456,
       observedAt: "2026-01-01T00:00:00.000Z",
     });
 
@@ -304,6 +311,7 @@ describe("Receipt verification visibility (#94)", () => {
 
     const verification = host.querySelector("[data-verification]");
     expect(verification?.getAttribute("data-verification")).toBe("unconfirmed");
+    expect(host.querySelector("[data-public-ledger], [data-public-timestamp]")).toBeNull();
     expect(verification?.textContent).toBe(
       t("receipt.verification_unconfirmed"),
     );
