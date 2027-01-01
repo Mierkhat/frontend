@@ -12,6 +12,8 @@ import {
   Activity,
   ReceiptPage,
   classifyReceiptVerification,
+  receiptExport,
+  RECEIPT_EXPORT_FORMAT,
   isActivityStorageKey,
   normalizeActivityHash,
 } from "./pages/Activity.js";
@@ -434,6 +436,128 @@ describe("Receipt verification visibility (#94)", () => {
     expect(host.textContent).not.toContain(t("withdrawal.confirmed"));
     expect(vi.mocked(api.status)).toHaveBeenCalledWith(PUBLIC_HASH);
     expect(host.textContent).not.toContain(PUBLIC_OWNER);
+  });
+});
+
+describe("Versioned receipt JSON export (#96)", () => {
+  const bundle = bundles[0]!;
+
+  it("exports a format identifier for confirmed, receipt-less, and pending observations without signed data", () => {
+    const confirmed: Observation = {
+      hash: PUBLIC_HASH,
+      state: "succeeded",
+      ledger: 123456,
+      actualFee: "55724",
+      rawStatus: "SUCCESS",
+      observedAt: "2026-01-01T00:00:00.000Z",
+      receipt: {
+        intentId: "a".repeat(64),
+        intentHash: "b".repeat(64),
+        profileHash: bundle.profileHash,
+        owner: PUBLIC_OWNER,
+        sharesSpent: "10000000",
+        received: "9500000",
+        withdrawn: ["5000000"],
+        swappedOut: ["4750000"],
+        ledger: 123456,
+        timestamp: "1767225600",
+      },
+      signedXdr: "signed-secret-envelope",
+    } as Observation;
+    const receiptLess: Observation = {
+      hash: PUBLIC_HASH,
+      state: "succeeded",
+      ledger: 123456,
+      observedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const pending: Observation = {
+      hash: PUBLIC_HASH,
+      state: "pending",
+      observedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const exported = JSON.stringify(
+      [confirmed, receiptLess, pending].map((observation) =>
+        receiptExport(PUBLIC_HASH, bundle, observation),
+      ),
+    );
+    expect(exported).toContain(RECEIPT_EXPORT_FORMAT);
+    for (const observation of [confirmed, receiptLess, pending]) {
+      const data = receiptExport(PUBLIC_HASH, bundle, observation);
+      expect(data.format).toBe(RECEIPT_EXPORT_FORMAT);
+      expect(data.transaction).toBe(PUBLIC_HASH);
+      expect(data.observation.state).toBe(observation.state);
+      expect(data.observation).not.toHaveProperty("signedXdr");
+    }
+    expect(exported).not.toContain("signed-secret-envelope");
+    expect(exported).not.toContain("secret");
+  });
+
+  it.each([
+    ["succeeded", "decoded"],
+    ["succeeded", "confirmed_no_metadata"],
+    ["pending", "unconfirmed"],
+    ["unknown", "unconfirmed"],
+  ] as const)("downloads %s evidence with %s verification", async (state, verification) => {
+    const observation = {
+      hash: PUBLIC_HASH,
+      state,
+      observedAt: "2026-01-01T00:00:00.000Z",
+      signedXdr: "secret-envelope",
+      ...(verification === "decoded" && {
+        receipt: {
+          owner: PUBLIC_OWNER,
+          profileHash: bundle.profileHash,
+          ledger: 123456,
+          timestamp: "1700000000",
+          sharesSpent: "10000000",
+          received: "9500000",
+          signedXdr: "secret-nested-envelope",
+        },
+      }),
+    } as Observation;
+    vi.mocked(api.status).mockResolvedValueOnce(observation);
+    const blobs: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      blobs.push(blob as Blob);
+      return "blob:receipt";
+    });
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    try {
+      await act(async () => {
+        root.render(
+          createElement(ReceiptPage, {
+            hash: PUBLIC_HASH,
+            bundle,
+            autoRefreshIntervalMs: 60000,
+          }),
+        );
+      });
+      const download = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(t("receipt.download")),
+      );
+      expect(download).toBeTruthy();
+      await act(async () => {
+        download!.click();
+      });
+      expect(blobs).toHaveLength(1);
+      const data = JSON.parse(await blobs[0]!.text());
+      expect(data.format).toBe(RECEIPT_EXPORT_FORMAT);
+      expect(data.observation.state).toBe(state);
+      if (verification === "decoded")
+        expect(data.observation.receipt.received).toBe("9500000");
+      else expect(data.observation.receipt).toBeUndefined();
+      expect(JSON.stringify(data)).not.toContain("secret");
+      expect(
+        host.querySelector("[data-verification]")?.getAttribute("data-verification"),
+      ).toBe(verification);
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+      click.mockRestore();
+    }
   });
 });
 
