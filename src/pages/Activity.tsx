@@ -37,13 +37,27 @@ import {
   icon,
   shorten,
 } from "../components/Shared.js";
-function records(): RecoveryRecord[] {
+function readActivityRecords(): {
+  items: RecoveryRecord[];
+  storageAvailable: boolean;
+} {
   try {
-    return readPendingRecords(localStorage);
+    return {
+      items: readPendingRecords(localStorage),
+      storageAvailable: true,
+    };
   } catch {
-    return [];
+    return {
+      items: [],
+      storageAvailable: false,
+    };
   }
 }
+
+export function isActivityStorageKey(key: string | null): boolean {
+  return key === null || /^mierkhat\.(pending|terminal)\./.test(key);
+}
+
 export type ReceiptVerificationKind =
   | "decoded"
   | "confirmed_no_metadata"
@@ -89,7 +103,7 @@ export function activityEmptyState(
 }
 
 export function Activity() {
-  const [items, setItems] = useState(records),
+  const [history, setHistory] = useState(readActivityRecords),
     [filter, setFilter] = useState("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [hash, setHash] = useState(""),
@@ -98,9 +112,18 @@ export function Activity() {
       hash: string;
       ok: boolean;
     }>();
+  const items = history.items;
   useEffect(() => {
-    const timer = setInterval(() => setItems(records()), 3000);
-    return () => clearInterval(timer);
+    const refresh = () => setHistory(readActivityRecords());
+    const timer = setInterval(refresh, 3000);
+    const onStorage = (event: StorageEvent) => {
+      if (isActivityStorageKey(event.key)) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function copyHash(targetHash: string) {
     try {
@@ -203,7 +226,13 @@ export function Activity() {
         </p>
       )}
       <div className="activity-list">
-        {filtered.length ? (
+        {!history.storageAvailable ? (
+          <div className="empty-state activity-storage-unavailable">
+            <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
+            <h3>{t("activity.storage_unavailable")}</h3>
+            <p>{t("activity.storage_unavailable_note")}</p>
+          </div>
+        ) : filtered.length ? (
           filtered.map((r) => (
             <div key={r.hash} className="activity-row">
               <a href={"/receipt/" + r.hash} className="activity-link">
@@ -351,7 +380,7 @@ export function ReceiptPage({
   const valid = hashSchema.safeParse(hash).success;
   const [record] = useState<RecoveryRecord>(
     () =>
-      records().find((r) => r.hash === hash) ?? {
+      readActivityRecords().items.find((r) => r.hash === hash) ?? {
         environment: "testnet",
         epoch: initialBundle.epoch,
         hash,
@@ -456,6 +485,15 @@ export function ReceiptPage({
     receipt =
       observation?.receipt?.profileHash === bundle.profileHash
         ? observation.receipt
+        : undefined,
+    confirmed = success || failed,
+    publicLedger =
+      confirmed
+        ? receipt?.ledger ?? observation?.ledger
+        : undefined,
+    publicTimestamp =
+      confirmed && receipt?.timestamp
+        ? new Date(Number(receipt.timestamp) * 1000)
         : undefined,
     verification = classifyReceiptVerification(observation, Boolean(receipt)),
     verificationCopyKey: CopyKey =
@@ -586,12 +624,21 @@ export function ReceiptPage({
             <dt>{t("receipt.verification_label")}</dt>
             <dd data-verification={verification}>{t(verificationCopyKey)}</dd>
           </div>
-          {observation?.ledger && (
+          {publicLedger !== undefined && (
             <div>
-              <dt>{t("receipt.ledger")}</dt>
-              <dd>{observation.ledger}</dd>
+              <dt>{t("receipt.public_ledger")}</dt>
+              <dd data-public-ledger={publicLedger}>{publicLedger}</dd>
             </div>
           )}
+          {publicTimestamp &&
+            Number.isFinite(publicTimestamp.getTime()) && (
+              <div>
+                <dt>{t("receipt.public_timestamp")}</dt>
+                <dd data-public-timestamp={receipt?.timestamp}>
+                  {publicTimestamp.toLocaleString()}
+                </dd>
+              </div>
+            )}
           {observation?.actualFee && (
             <div>
               <dt>{t("fee.actual")}</dt>
