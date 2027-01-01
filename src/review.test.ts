@@ -26,6 +26,8 @@ it("renders exact human quantities from the actual signed testnet action", () =>
   );
   expect(html).toContain("100");
   expect(html).toContain("0.0000001");
+  expect(html).toMatch(/<dl class="review-amounts"><div><dt>Shares redeemed<\/dt><dd><strong>100<small>/);
+  expect(html).toMatch(/<dt>Signed minimum<\/dt><dd><strong>0\.0000001<small>MKOUT<\/small>/);
   expect(html).not.toContain("1000000000");
   expect(html).toContain(review.draft.intent.recipient);
   expect(html).toContain("<summary>Technical details</summary>");
