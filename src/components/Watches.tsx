@@ -69,12 +69,14 @@ export function WatchButton({
 }) {
   const [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false),
+    [duplicate, setDuplicate] = useState(false),
     [error, setError] = useState<unknown>();
   const flight = useRef(false), generation = useRef(0), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     generation.current++;
     setSaved(false);
+    setDuplicate(false);
     setError(undefined);
     return () => { generation.current++; };
   }, [owner, bundle.epoch, kind, shares, minimum, movementBps]);
@@ -91,6 +93,19 @@ export function WatchButton({
           let access: WatchAccess[];
           try { access = readWatchAccess(); storeAccess(access); }
           catch { throw new MierkhatError("WatchStorage", "watch.storage"); }
+          const watches = await Promise.all(access.map(readWatch));
+          if (watches.some(
+            ({ watch }) =>
+              watch.owner === owner &&
+              watch.epoch === bundle.epoch &&
+              watch.kind === kind &&
+              watch.shares_raw === shares &&
+              watch.minimum_raw === minimum &&
+              watch.movement_bps === movementBps,
+          )) {
+            if (g === generation.current) setDuplicate(true);
+            return;
+          }
           if (access.length >= 20) throw new MierkhatError("WatchLimit", "watch.limit");
           const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, "0")).join("");
           const result = await request<{ id: string }>("/watches", {
@@ -118,14 +133,22 @@ export function WatchButton({
     <div className="watch-action">
       <button
         className="button secondary small"
-        disabled={busy || saved || !minimum || !shares}
+        disabled={busy || saved || duplicate || !minimum || !shares}
         onClick={() => void create()}
       >
-        {t(busy ? "watch.saving" : saved ? "watch.created" : "watch.action")}
+        {t(
+          busy
+            ? "watch.saving"
+            : saved
+              ? "watch.created"
+              : duplicate
+                ? "watch.duplicate"
+                : "watch.action",
+        )}
       </button>
-      {saved && (
+      {(saved || duplicate) && (
         <a className="text-link" href="/alerts">
-          {t("nav.alerts")}
+          {t(duplicate ? "watch.duplicate_open" : "nav.alerts")}
         </a>
       )}
       <ErrorNotice error={error} />
