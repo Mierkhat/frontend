@@ -158,8 +158,11 @@ it("keeps active filters visible and clears them without changing unknown eviden
   const filters = host.querySelectorAll<HTMLSelectElement>(".activity-controls select");
   await act(() => {
     filters[0]!.value = "terminal";
+    filters[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(() => {
     filters[1]!.value = "migration";
-    filters.forEach(filter => filter.dispatchEvent(new Event("change", { bubbles: true })));
+    filters[1]!.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(Array.from(filters, filter => filter.value)).toEqual(["terminal", "migration"]);
   expect(host.textContent).toContain(t("activity.filtered_empty"));
