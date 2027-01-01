@@ -9,7 +9,9 @@ import { bundles, knownDeployments, request } from "../api.js";
 import { t } from "../copy.js";
 import { Busy, ErrorNotice, PageHeading } from "../components/Shared.js";
 import { WithdrawalReadiness } from "../components/WithdrawalReadiness.js";
+import { validateAmount } from "../validation.js";
 import {
+  WATCH_STORAGE_KEY,
   readWatchAccess,
   removeWatchAccess,
   readWatch,
@@ -30,8 +32,15 @@ export function WithdrawalTools({
   const [address, setAddress] = useState(connectedOwner ?? ""),
     [owner, setOwner] = useState(""),
     [epoch, setEpoch] = useState(bundles[0]!.epoch),
-    [error, setError] = useState<unknown>();
+    [error, setError] = useState<unknown>(),
+    [targetText, setTargetText] = useState("");
   const bundle = bundles.find((b) => b.epoch === epoch)!;
+  const settlement = bundle.tokens.find(
+    (token) => token.address === bundle.profile.settlement,
+  )!;
+  const target = targetText.trim()
+    ? validateAmount(targetText, settlement.decimals)
+    : {};
   return (
     <main id="main" className="wrap standard-page tools-page">
       <PageHeading
@@ -79,6 +88,26 @@ export function WithdrawalTools({
           </select>
         </label>
         <p className="fine-print">{t("readiness.privacy")}</p>
+        <label>
+          {t("target.field")}
+          <input
+            value={targetText}
+            onChange={(e) => setTargetText(e.target.value)}
+            inputMode="decimal"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={!!target.issue || undefined}
+            aria-describedby={target.issue ? "target-error" : "target-hint"}
+          />
+        </label>
+        <p id="target-hint" className="fine-print">
+          {t("target.field_hint")}
+        </p>
+        {target.issue && (
+          <p id="target-error" className="field-error" role="alert">
+            {t(target.issue)}
+          </p>
+        )}
         <button className="button" type="submit">
           {t("readiness.check")}
         </button>
@@ -89,6 +118,7 @@ export function WithdrawalTools({
           key={owner + epoch}
           owner={owner}
           bundle={bundle}
+          targetRaw={target.raw}
           autoCheck
         />
       )}
@@ -198,11 +228,15 @@ export function Alerts() {
     [notificationFailed, setNotificationFailed] = useState(false),
     [permissionBusy, setPermissionBusy] = useState(false),
     [actions, setActions] = useState<Set<string>>(new Set()),
+    [rowRefreshes, setRowRefreshes] = useState<Set<string>>(new Set()),
     [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const notified = useRef(new Set<string>()), mounted = useRef(true),
-    generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>());
+    generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>()), rowRefreshFlight = useRef(new Set<string>());
   async function refresh() {
-    if (readFlight.current || actionFlight.current.size) return;
+    if (readFlight.current || actionFlight.current.size || rowRefreshFlight.current.size) {
+      queuedRefresh.current = true;
+      return;
+    }
     readFlight.current = true;
     const state = browserNotificationState();
     if (mounted.current) {
@@ -234,10 +268,49 @@ export function Alerts() {
       if (mounted.current && queuedRefresh.current && !actionFlight.current.size) { queuedRefresh.current = false; void refresh(); }
     }
   }
+  async function refreshRow(access: WatchAccess) {
+    if (rowRefreshFlight.current.has(access.id) || readFlight.current) return;
+    rowRefreshFlight.current.add(access.id);
+    setRowRefreshes(new Set(rowRefreshFlight.current));
+    try {
+      const state = await readWatch(access);
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, state } : row,
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, error } : row,
+          ),
+        );
+      }
+    } finally {
+      rowRefreshFlight.current.delete(access.id);
+      if (mounted.current) setRowRefreshes(new Set(rowRefreshFlight.current));
+      if (mounted.current && queuedRefresh.current && !rowRefreshFlight.current.size) {
+        queuedRefresh.current = false;
+        void refresh();
+      }
+    }
+  }
   useEffect(() => {
     mounted.current = true; void refresh();
     const timer = setInterval(() => void refresh(), 30000);
-    return () => { mounted.current = false; generation.current++; clearInterval(timer); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === WATCH_STORAGE_KEY || event.key === null) void refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mounted.current = false;
+      generation.current++;
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function action(a: WatchAccess, op: string, body: unknown = {}) {
     if (actionFlight.current.has(a.id)) return;
@@ -256,9 +329,12 @@ export function Alerts() {
         setActions(new Set(actionFlight.current)); setBusy(false);
         setConfirmRemove(current => (current === a.id ? null : current));
         // Wait for any invalidated read before publishing a refreshed list.
-        if (completed) {
+        if (completed || queuedRefresh.current) {
           if (readFlight.current) queuedRefresh.current = true;
-          else await refresh();
+          else {
+            queuedRefresh.current = false;
+            await refresh();
+          }
         }
       }
     }
@@ -327,7 +403,7 @@ export function Alerts() {
       <div className="tool-actions">
         <button
           className="button secondary small"
-          disabled={busy || actions.size > 0}
+          disabled={busy || actions.size > 0 || rowRefreshes.size > 0}
           onClick={() => void refresh()}
         >
           {t("watch.refresh")}
@@ -414,11 +490,22 @@ export function Alerts() {
             : b?.tokens.find((t) => t.address === b.profile.settlement)
                 ?.decimals;
         return (
-          <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id)}>
+          <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id) || rowRefreshes.has(access.id)}>
             {actions.has(access.id) && <Busy label={t("watch.updating")} />}
             <h2>{b ? b.vaultName : t("watch.load_failed")}</h2>
             <ErrorNotice error={error} />
-            {!state && <h3>{t("watch.status_unavailable")}</h3>}
+              {!state && (
+                <>
+                  <h3>{t("watch.status_unavailable")}</h3>
+                  <button
+                    className="text-button"
+                    disabled={rowRefreshes.has(access.id)}
+                    onClick={() => void refreshRow(access)}
+                  >
+                    {t(rowRefreshes.has(access.id) ? "watch.retrying" : "watch.retry")}
+                  </button>
+                </>
+              )}
             {state && (
               <>
                 <h3>{outcomeCopy(state.watch.observation)}</h3>
