@@ -76,13 +76,11 @@ export function App() {
     if (path === "/" && location.hash === "#conditions")
       document.getElementById("conditions")?.scrollIntoView({ block: "start" });
   }, [path]);
-  const refresh = useCallback(() => {
+  const refresh = useCallback((force = false) => {
     if (document.visibilityState === "hidden" || !navigator.onLine) {
       setNetworkStatus("paused");
       return Promise.resolve();
     }
-    if (networkRequest.current) return networkRequest.current;
-  const refresh = useCallback((force = false) => {
     if (networkRequest.current && !force) return networkRequest.current;
     if (force) networkGeneration.current++;
     const generation = networkGeneration.current;
@@ -118,7 +116,10 @@ export function App() {
     return request;
   }, []);
   useEffect(() => {
-    const handleOffline = () => setOffline(true);
+    const handleOffline = () => {
+      setOffline(true);
+      setNetworkStatus("paused");
+    };
     const handleOnline = () => {
       setOffline(false);
       if (path === "/") void refresh(true);
@@ -142,13 +143,9 @@ export function App() {
       void refresh();
     };
     document.addEventListener("visibilitychange", updateNetworkCheck);
-    window.addEventListener("online", updateNetworkCheck);
-    window.addEventListener("offline", updateNetworkCheck);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", updateNetworkCheck);
-      window.removeEventListener("online", updateNetworkCheck);
-      window.removeEventListener("offline", updateNetworkCheck);
       networkGeneration.current++;
       networkRequest.current = undefined;
     };
