@@ -292,6 +292,10 @@ export function Alerts() {
     } finally {
       rowRefreshFlight.current.delete(access.id);
       if (mounted.current) setRowRefreshes(new Set(rowRefreshFlight.current));
+      if (mounted.current && queuedRefresh.current && !rowRefreshFlight.current.size) {
+        queuedRefresh.current = false;
+        void refresh();
+      }
     }
   }
   useEffect(() => {

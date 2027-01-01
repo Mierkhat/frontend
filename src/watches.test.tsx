@@ -74,7 +74,7 @@ it("refreshes alerts after another tab adds or removes a watch without re-admitt
   const access = (n: number) => ({ id: id(n), key: keys[n - 1]! });
   const state = (n: number) => ({
     watch: {
-      id: id(n), epoch: props.bundle.epoch, kind: "exit", minimum_raw: "10",
+      id: id(n), epoch: props.bundle.epoch, kind: "exit", minimum_raw: "10", shares_raw: "100", movement_bps: 50,
       expires_at: new Date().toISOString(), observation: null,
     },
     notifications: [],
