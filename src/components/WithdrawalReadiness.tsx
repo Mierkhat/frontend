@@ -8,16 +8,19 @@ import { api } from "../api.js";
 import { t } from "../copy.js";
 import { Busy, ErrorNotice } from "./Shared.js";
 import { WatchButton } from "./Watches.js";
+import { TargetComparison } from "./TargetComparison.js";
 export function WithdrawalReadiness({
   owner,
   bundle,
   onUse,
   autoCheck = false,
+  targetRaw,
 }: {
   owner: string;
   bundle: DeploymentBundle;
   onUse?: (shares: string) => void;
   autoCheck?: boolean;
+  targetRaw?: string;
 }) {
   const [result, setResult] = useState<Result>(),
     [busy, setBusy] = useState(false),
@@ -80,7 +83,7 @@ export function WithdrawalReadiness({
           {result.holdingsRaw !== undefined && (
             <p>
               {t("readiness.holding")}:{" "}
-              {formatAmount(result.holdingsRaw, bundle.shareDecimals)}
+              {formatAmount(result.holdingsRaw, bundle.shareDecimals)} {t("app.shares_unit")}
             </p>
           )}
           {result.testedSharesRaw && (
@@ -89,7 +92,7 @@ export function WithdrawalReadiness({
                 <div>
                   <dt>{t("readiness.tested")}</dt>
                   <dd>
-                    {formatAmount(result.testedSharesRaw, bundle.shareDecimals)}
+                    {formatAmount(result.testedSharesRaw, bundle.shareDecimals)} {t("app.shares_unit")}
                   </dd>
                 </div>
                 <div>
@@ -139,6 +142,12 @@ export function WithdrawalReadiness({
           )}
           {result.status === "blocked" && <p>{t("readiness.no_candidate")}</p>}
           {result.status === "unknown" && <p>{t("readiness.unavailable")}</p>}
+          <TargetComparison
+            result={result}
+            targetRaw={targetRaw}
+            token={token}
+            shareDecimals={bundle.shareDecimals}
+          />
           <p className="fine-print">{t("readiness.note")}</p>
         </div>
       )}
