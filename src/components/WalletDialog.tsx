@@ -27,6 +27,13 @@ export function WalletDialog({
     "checking" | "available" | "missing" | "unavailable"
   >("checking");
   const [announcement, setAnnouncement] = useState("");
+  function dismiss() {
+    // The selector is going away: never let a detection answer that lands after
+    // the dismissal update a dialog the person has already closed.
+    closed.current = true;
+    generation.current++;
+    onClose();
+  }
   async function detect() {
     const current = ++generation.current;
     setAvailability("checking");
@@ -34,13 +41,9 @@ export function WalletDialog({
     if (!closed.current && current === generation.current)
       setAvailability(result);
   }
-  function requestClose() {
-    closed.current = true;
-    generation.current++;
-    onClose();
-  }
   useEffect(() => {
     const element = dialog.current!;
+    closed.current = false;
     element.showModal();
     void detect();
     return () => {
@@ -85,7 +88,7 @@ export function WalletDialog({
       aria-describedby="wallet-dialog-description"
       onCancel={(e) => {
         e.preventDefault();
-        requestClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -96,7 +99,7 @@ export function WalletDialog({
             e.clientY < box.top ||
             e.clientY > box.bottom
           )
-            requestClose();
+            dismiss();
         }
       }}
     >
@@ -109,7 +112,7 @@ export function WalletDialog({
           className="dialog-close"
           autoFocus
           aria-label={t("wallet.close")}
-          onClick={requestClose}
+          onClick={dismiss}
         >
           <X {...icon} />
         </button>
