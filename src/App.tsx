@@ -30,19 +30,15 @@ import { ReviewPanel } from "./components/Review.js";
 import { isCurrentMigrationReview } from "./migration-review.js";
 import { Home, type NetworkStatus } from "./pages/Home.js";
 import { type WalletIdentity } from "./pages/Workspace.js";
-function RouteLoadFailure() {
-  return (
-    <main id="main" className="wrap standard-page">
-      <h1>{t("common.unavailable")}</h1>
-      <ErrorNotice error={new MierkhatError("RouteLoad", "service.unavailable", true)} />
-      <a className="button" href={location.href}>{t("common.refresh")}</a>
-    </main>
-  );
-}
-function loadPage<P extends object>(load: () => Promise<ComponentType<P>>) {
+import {
+  ChunkLoadContext,
+  UnavailableChunk,
+  UnknownRoute,
+} from "./route-recovery.js";
+export function loadPage<P extends object>(load: () => Promise<ComponentType<P>>) {
   return lazy<ComponentType<P>>(async () => {
     try { return { default: await load() }; }
-    catch { return { default: RouteLoadFailure }; }
+    catch { return { default: UnavailableChunk as ComponentType<P> }; }
   });
 }
 const PositionsWorkspace = loadPage(() => import("./pages/PositionsWorkspace.js").then(m => m.PositionsWorkspace));
@@ -60,11 +56,14 @@ export function App() {
   const [network, setNetwork] = useState<NetworkState>(),
     [networkStatus, setNetworkStatus] = useState<NetworkStatus>("checking"),
     [networkError, setNetworkError] = useState<unknown>(),
+    [offline, setOffline] = useState(() => navigator.onLine === false),
     [identity, setIdentity] = useState<WalletIdentity>(),
     [walletError, setWalletError] = useState<unknown>(),
     [walletPicker, setWalletPicker] = useState(false),
     [connecting, setConnecting] = useState(false),
-    [wrongNetwork, setWrongNetwork] = useState(false);
+    [wrongNetwork, setWrongNetwork] = useState(false),
+    [chunkFailed, setChunkFailed] = useState(false);
+  const reportChunkFailure = useCallback(() => setChunkFailed(true), []);
   const walletOpener = useRef<HTMLElement | null>(null);
   const networkGeneration = useRef(0),
     networkRequest = useRef<Promise<void> | undefined>(undefined),
@@ -83,6 +82,9 @@ export function App() {
       return Promise.resolve();
     }
     if (networkRequest.current) return networkRequest.current;
+  const refresh = useCallback((force = false) => {
+    if (networkRequest.current && !force) return networkRequest.current;
+    if (force) networkGeneration.current++;
     const generation = networkGeneration.current;
     setNetworkStatus("checking");
     const request = (async () => {
@@ -115,6 +117,19 @@ export function App() {
     });
     return request;
   }, []);
+  useEffect(() => {
+    const handleOffline = () => setOffline(true);
+    const handleOnline = () => {
+      setOffline(false);
+      if (path === "/") void refresh(true);
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [path, refresh]);
   useEffect(() => {
     if (path !== "/") return;
     void refresh();
@@ -195,6 +210,10 @@ export function App() {
   }
   function closeWalletPicker() {
     connectionGeneration.current++;
+    // Dismissing the selector abandons a request that is still hanging: release
+    // the slot so the next attempt reaches the wallet at once. The generation
+    // bump above keeps that request's late reply from connecting.
+    connectionRequest.current = undefined;
     const opener = walletOpener.current;
     requestAnimationFrame(() => {
       if (opener?.isConnected) opener.focus();
@@ -225,15 +244,16 @@ export function App() {
           connectionRequest.current = undefined;
       },
     );
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined,
+      timedOut = false;
     try {
       const identity = await Promise.race([
         request,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new MierkhatError("WalletTimeout", "wallet.timeout")),
-            30000,
-          );
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new MierkhatError("WalletTimeout", "wallet.timeout"));
+          }, 30000);
         }),
       ]);
       if (generation !== connectionGeneration.current) return;
@@ -246,7 +266,17 @@ export function App() {
       } catch {}
       setWalletPicker(false);
     } catch (error) {
-      if (generation === connectionGeneration.current) setWalletError(error);
+      if (generation === connectionGeneration.current) {
+        setConnecting(false);
+        if (timedOut) {
+          // Nobody is waiting for this request any more, so a reply that arrives
+          // after the timeout must not connect and must not hold the next try's
+          // slot open.
+          connectionGeneration.current++;
+          connectionRequest.current = undefined;
+        }
+        setWalletError(error);
+      }
     } finally {
       clearTimeout(timer);
       if (generation === connectionGeneration.current) setConnecting(false);
@@ -270,33 +300,38 @@ export function App() {
     } catch {}
   }
   useEffect(() => {
-    document.title = t(
-      path === "/withdrawals"
-        ? "title.withdrawals"
-        : path === "/migrate"
-          ? "title.migrate"
-          : path === "/alerts"
-            ? "title.alerts"
-            : path === "/app"
-              ? "title.workspace"
-              : path.startsWith("/review/")
-                ? "title.review"
-                : path.startsWith("/receipt/")
-                  ? "title.receipt"
-                  : path === "/activity"
-                    ? "title.activity"
-                    : path === "/help"
-                      ? "title.help"
-                      : path === "/contracts"
-                        ? "title.contracts"
-                        : path === "/"
-                          ? "title.home"
-                          : "title.not_found",
-    );
+    setChunkFailed(false);
+  }, [path]);
+  useEffect(() => {
+    document.title = chunkFailed
+      ? t("title.chunk_failed")
+      : t(
+          path === "/withdrawals"
+            ? "title.withdrawals"
+            : path === "/migrate"
+              ? "title.migrate"
+              : path === "/alerts"
+                ? "title.alerts"
+                : path === "/app"
+                  ? "title.workspace"
+                  : path.startsWith("/review/")
+                    ? "title.review"
+                    : path.startsWith("/receipt/")
+                      ? "title.receipt"
+                      : path === "/activity"
+                        ? "title.activity"
+                        : path === "/help"
+                          ? "title.help"
+                          : path === "/contracts"
+                            ? "title.contracts"
+                            : path === "/"
+                              ? "title.home"
+                              : "title.not_found",
+        );
     document
       .querySelector('meta[property="og:title"]')
       ?.setAttribute("content", document.title);
-  }, [path]);
+  }, [path, chunkFailed]);
   let content;
   if (!bundle)
     content = (
@@ -362,15 +397,7 @@ export function App() {
         connect={connect}
       />
     );
-  else
-    content = (
-      <main id="main" className="wrap standard-page">
-        <h1>{t("app.not_found")}</h1>
-        <a className="button" href="/app">
-          {t("home.open")}
-        </a>
-      </main>
-    );
+  else content = <UnknownRoute />;
   return (
     <>
       <Header currentPath={path} />
@@ -388,8 +415,15 @@ export function App() {
           onRecheck={() => void recheckNetwork()}
         />
       )}
+      {offline && (
+        <div className="notice offline-notice" role="status" aria-live="polite">
+          <p>{t("network.offline_hint")}</p>
+        </div>
+      )}
       <Suspense fallback={<main id="main" className="wrap standard-page"><Busy /></main>}>
-        {content}
+        <ChunkLoadContext.Provider value={reportChunkFailure}>
+          {content}
+        </ChunkLoadContext.Provider>
       </Suspense>
       <Footer />
     </>
