@@ -9,6 +9,7 @@ import { bundles, knownDeployments, request } from "../api.js";
 import { t } from "../copy.js";
 import { Busy, ErrorNotice, PageHeading } from "../components/Shared.js";
 import { WithdrawalReadiness } from "../components/WithdrawalReadiness.js";
+import { validateAmount } from "../validation.js";
 import {
   WATCH_STORAGE_KEY,
   readWatchAccess,
@@ -17,6 +18,7 @@ import {
   type WatchAccess,
   type WatchState,
 } from "../components/Watches.js";
+
 type NotificationState = "unsupported" | "default" | "denied" | "granted";
 function browserNotificationState(): NotificationState {
   if (typeof Notification === "undefined") return "unsupported";
@@ -31,8 +33,15 @@ export function WithdrawalTools({
   const [address, setAddress] = useState(connectedOwner ?? ""),
     [owner, setOwner] = useState(""),
     [epoch, setEpoch] = useState(bundles[0]!.epoch),
-    [error, setError] = useState<unknown>();
+    [error, setError] = useState<unknown>(),
+    [targetText, setTargetText] = useState("");
   const bundle = bundles.find((b) => b.epoch === epoch)!;
+  const settlement = bundle.tokens.find(
+    (token) => token.address === bundle.profile.settlement,
+  )!;
+  const target = targetText.trim()
+    ? validateAmount(targetText, settlement.decimals)
+    : {};
   return (
     <main id="main" className="wrap standard-page tools-page">
       <PageHeading
@@ -80,16 +89,41 @@ export function WithdrawalTools({
           </select>
         </label>
         <p className="fine-print">{t("readiness.privacy")}</p>
+        <label>
+          {t("target.field")}
+          <input
+            value={targetText}
+            onChange={(e) => setTargetText(e.target.value)}
+            inputMode="decimal"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={!!target.issue || undefined}
+            aria-describedby={target.issue ? "target-error" : "target-hint"}
+          />
+        </label>
+        <p id="target-hint" className="fine-print">
+          {t("target.field_hint")}
+        </p>
+        {target.issue && (
+          <p id="target-error" className="field-error" role="alert">
+            {t(target.issue)}
+          </p>
+        )}
         <button className="button" type="submit">
           {t("readiness.check")}
         </button>
-        {!!error && <p id="address-error" className="field-error" role="alert">{t("input.address")}</p>}
+        {!!error && (
+          <p id="address-error" className="field-error" role="alert">
+            {t("input.address")}
+          </p>
+        )}
       </form>
       {owner && (
         <WithdrawalReadiness
           key={owner + epoch}
           owner={owner}
           bundle={bundle}
+          targetRaw={target.raw}
           autoCheck
         />
       )}
@@ -98,10 +132,14 @@ export function WithdrawalTools({
 }
 function outcomeCopy(observation: WatchState["watch"]["observation"]): string {
   switch (observation?.state) {
-    case "met": return t("watch.met");
-    case "unmet": return t("watch.unmet");
-    case "unknown": return t("watch.unknown");
-    default: return t("watch.pending");
+    case "met":
+      return t("watch.met");
+    case "unmet":
+      return t("watch.unmet");
+    case "unknown":
+      return t("watch.unknown");
+    default:
+      return t("watch.pending");
   }
 }
 function WatchDetails({
@@ -147,14 +185,22 @@ function WatchDetails({
           <dt>{t("watch.threshold")}</dt>
           <dd>
             {thresholdDecimals !== undefined
-              ? [formatAmount(state.watch.minimum_raw, thresholdDecimals), thresholdUnit]
-                  .filter(Boolean).join(" ")
+              ? [
+                  formatAmount(state.watch.minimum_raw, thresholdDecimals),
+                  thresholdUnit,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
               : t("watch.value_unknown")}
           </dd>
         </div>
         <div>
           <dt>{t("watch.movement")}</dt>
-          <dd>{t("withdrawal.preset", { percent: String(state.watch.movement_bps / 100) })}</dd>
+          <dd>
+            {t("withdrawal.preset", {
+              percent: String(state.watch.movement_bps / 100),
+            })}
+          </dd>
         </div>
         <div>
           <dt>{t("watch.outcome")}</dt>
@@ -163,7 +209,9 @@ function WatchDetails({
       </dl>
       {observation && (
         <p className="fine-print">
-          {t("watch.checked", { date: new Date(observation.checkedAt).toLocaleString() })}
+          {t("watch.checked", {
+            date: new Date(observation.checkedAt).toLocaleString(),
+          })}
         </p>
       )}
       {observation?.ledger !== undefined && (
@@ -195,15 +243,27 @@ export function Alerts() {
     [busy, setBusy] = useState(true),
     [statusFilter, setStatusFilter] = useState<AlertStatusFilter>("all"),
     [sortOrder, setSortOrder] = useState<AlertSort>("recent"),
-    [permission, setPermission] = useState<NotificationState>(browserNotificationState),
+    [permission, setPermission] = useState<NotificationState>(
+      browserNotificationState,
+    ),
     [notificationFailed, setNotificationFailed] = useState(false),
     [permissionBusy, setPermissionBusy] = useState(false),
     [actions, setActions] = useState<Set<string>>(new Set()),
+    [rowRefreshes, setRowRefreshes] = useState<Set<string>>(new Set()),
     [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  const notified = useRef(new Set<string>()), mounted = useRef(true),
-    generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>());
+  const notified = useRef(new Set<string>()),
+    mounted = useRef(true),
+    generation = useRef(0),
+    readFlight = useRef(false),
+    queuedRefresh = useRef(false),
+    actionFlight = useRef(new Set<string>()),
+    rowRefreshFlight = useRef(new Set<string>());
   async function refresh() {
-    if (readFlight.current || actionFlight.current.size) {
+    if (
+      readFlight.current ||
+      actionFlight.current.size ||
+      rowRefreshFlight.current.size
+    ) {
       queuedRefresh.current = true;
       return;
     }
@@ -217,55 +277,121 @@ export function Alerts() {
     setBusy(true);
     try {
       const access = readWatchAccess();
-      const loaded = await Promise.all(access.map(async a => {
-        try { return { access: a, state: await readWatch(a) }; }
-        catch (error) { return { access: a, error }; }
-      }));
-      if (!mounted.current || g !== generation.current) return;
-      setRows(loaded); setError(undefined);
-      if (state === "granted") {
-        for (const r of loaded) for (const n of r.state?.notifications ?? []) {
-          if (!n.seen_at && !notified.current.has(n.id)) {
-            try { new Notification(t("watch.alert_title"), { tag: n.id }); notified.current.add(n.id); }
-            catch { if (mounted.current && g === generation.current) setNotificationFailed(true); }
+      const loaded = await Promise.all(
+        access.map(async (a) => {
+          try {
+            return { access: a, state: await readWatch(a) };
+          } catch (error) {
+            return { access: a, error };
           }
-        }
+        }),
+      );
+      if (!mounted.current || g !== generation.current) return;
+      setRows(loaded);
+      setError(undefined);
+      if (state === "granted") {
+        for (const r of loaded)
+          for (const n of r.state?.notifications ?? []) {
+            if (!n.seen_at && !notified.current.has(n.id)) {
+              try {
+                new Notification(t("watch.alert_title"), { tag: n.id });
+                notified.current.add(n.id);
+              } catch {
+                if (mounted.current && g === generation.current)
+                  setNotificationFailed(true);
+              }
+            }
+          }
       }
-    } catch (e) { if (mounted.current && g === generation.current) setError(e); }
-    finally {
+    } catch (e) {
+      if (mounted.current && g === generation.current) setError(e);
+    } finally {
       readFlight.current = false;
       if (mounted.current && g === generation.current) setBusy(false);
-      if (mounted.current && queuedRefresh.current && !actionFlight.current.size) { queuedRefresh.current = false; void refresh(); }
+      if (
+        mounted.current &&
+        queuedRefresh.current &&
+        !actionFlight.current.size &&
+        !rowRefreshFlight.current.size
+      ) {
+        queuedRefresh.current = false;
+        void refresh();
+      }
+    }
+  }
+  async function refreshRow(access: WatchAccess) {
+    if (rowRefreshFlight.current.has(access.id) || readFlight.current) return;
+    rowRefreshFlight.current.add(access.id);
+    setRowRefreshes(new Set(rowRefreshFlight.current));
+    try {
+      const state = await readWatch(access);
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, state } : row,
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted.current) {
+        setRows((current) =>
+          current.map((row) =>
+            row.access.id === access.id ? { access, error } : row,
+          ),
+        );
+      }
+    } finally {
+      rowRefreshFlight.current.delete(access.id);
+      if (mounted.current) setRowRefreshes(new Set(rowRefreshFlight.current));
     }
   }
   useEffect(() => {
-    mounted.current = true; void refresh();
+    mounted.current = true;
+    void refresh();
     const timer = setInterval(() => void refresh(), 30000);
     const onStorage = (event: StorageEvent) => {
       if (event.key === WATCH_STORAGE_KEY || event.key === null) void refresh();
     };
     window.addEventListener("storage", onStorage);
     return () => {
-      mounted.current = false; generation.current++; clearInterval(timer);
+      mounted.current = false;
+      generation.current++;
+      clearInterval(timer);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
   async function action(a: WatchAccess, op: string, body: unknown = {}) {
     if (actionFlight.current.has(a.id)) return;
-    actionFlight.current.add(a.id); generation.current++;
-    setActions(new Set(actionFlight.current)); setError(undefined);
+    actionFlight.current.add(a.id);
+    generation.current++;
+    setActions(new Set(actionFlight.current));
+    setError(undefined);
     let completed = false;
     try {
-      try { await request("/watches/" + a.id + "/" + op, body, { "X-Watch-Key": a.key }); }
-      catch (e) { if (!(op === "remove" && e instanceof MierkhatError && e.code === "NotFound")) throw e; }
+      try {
+        await request("/watches/" + a.id + "/" + op, body, {
+          "X-Watch-Key": a.key,
+        });
+      } catch (e) {
+        if (
+          !(
+            op === "remove" &&
+            e instanceof MierkhatError &&
+            e.code === "NotFound"
+          )
+        )
+          throw e;
+      }
       if (op === "remove") await removeWatchAccess(a.id);
       completed = true;
-    } catch (e) { if (mounted.current) setError(e); }
-    finally {
+    } catch (e) {
+      if (mounted.current) setError(e);
+    } finally {
       actionFlight.current.delete(a.id);
       if (mounted.current) {
-        setActions(new Set(actionFlight.current)); setBusy(false);
-        setConfirmRemove(current => (current === a.id ? null : current));
+        setActions(new Set(actionFlight.current));
+        setBusy(false);
+        setConfirmRemove((current) => (current === a.id ? null : current));
         // Wait for any invalidated read before publishing a refreshed list.
         if (completed || queuedRefresh.current) {
           if (readFlight.current) queuedRefresh.current = true;
@@ -284,10 +410,18 @@ export function Alerts() {
       const result = await Notification.requestPermission();
       if (!mounted.current) return;
       setNotificationFailed(false);
-      setPermission(result === "granted" ? "granted" : result === "denied" ? "denied" : "default");
+      setPermission(
+        result === "granted"
+          ? "granted"
+          : result === "denied"
+            ? "denied"
+            : "default",
+      );
+    } catch {
+      if (mounted.current) setNotificationFailed(true);
+    } finally {
+      if (mounted.current) setPermissionBusy(false);
     }
-    catch { if (mounted.current) setNotificationFailed(true); }
-    finally { if (mounted.current) setPermissionBusy(false); }
   }
   function review(row: WatchState["watch"]) {
     try {
@@ -302,10 +436,14 @@ export function Alerts() {
   function notice(): string {
     if (notificationFailed) return t("watch.notification_failed");
     switch (permission) {
-      case "unsupported": return t("watch.notification_unsupported");
-      case "denied": return t("watch.permission_denied");
-      case "granted": return t("watch.notification_enabled");
-      default: return t("watch.permission_note");
+      case "unsupported":
+        return t("watch.notification_unsupported");
+      case "denied":
+        return t("watch.permission_denied");
+      case "granted":
+        return t("watch.notification_enabled");
+      default:
+        return t("watch.permission_note");
     }
   }
   function clearFilters() {
@@ -341,7 +479,7 @@ export function Alerts() {
       <div className="tool-actions">
         <button
           className="button secondary small"
-          disabled={busy || actions.size > 0}
+          disabled={busy || actions.size > 0 || rowRefreshes.size > 0}
           onClick={() => void refresh()}
         >
           {t("watch.refresh")}
@@ -359,8 +497,14 @@ export function Alerts() {
       <p className="fine-print">{notice()}</p>
       <ErrorNotice error={error} />
       {busy && !rows.length && <Busy label={t("watch.loading")} />}
-      {!rows.length && !busy && !error && <div className="empty-state"><p>{t("watch.empty")}</p>
-        <a className="button secondary" href="/withdrawals">{t("readiness.check")}</a></div>}
+      {!rows.length && !busy && !error && (
+        <div className="empty-state">
+          <p>{t("watch.empty")}</p>
+          <a className="button secondary" href="/withdrawals">
+            {t("readiness.check")}
+          </a>
+        </div>
+      )}
       {rows.length > 0 && (
         <>
           <div
@@ -428,11 +572,32 @@ export function Alerts() {
             : b?.tokens.find((t) => t.address === b.profile.settlement)
                 ?.decimals;
         return (
-          <section className="tool-panel watch-card" key={access.id} aria-busy={actions.has(access.id)}>
+          <section
+            className="tool-panel watch-card"
+            key={access.id}
+            aria-busy={
+              actions.has(access.id) || rowRefreshes.has(access.id)
+            }
+          >
             {actions.has(access.id) && <Busy label={t("watch.updating")} />}
             <h2>{b ? b.vaultName : t("watch.load_failed")}</h2>
             <ErrorNotice error={error} />
-            {!state && <h3>{t("watch.status_unavailable")}</h3>}
+            {!state && (
+              <>
+                <h3>{t("watch.status_unavailable")}</h3>
+                <button
+                  className="text-button"
+                  disabled={rowRefreshes.has(access.id)}
+                  onClick={() => void refreshRow(access)}
+                >
+                  {t(
+                    rowRefreshes.has(access.id)
+                      ? "watch.retrying"
+                      : "watch.retry",
+                  )}
+                </button>
+              </>
+            )}
             {state && (
               <>
                 <h3>{outcomeCopy(state.watch.observation)}</h3>
@@ -475,10 +640,18 @@ export function Alerts() {
                     </p>
                     <p className="fine-print">
                       {t("watch.checked", {
-                        date: new Date(n.observation.checkedAt).toLocaleString(),
+                        date: new Date(
+                          n.observation.checkedAt,
+                        ).toLocaleString(),
                       })}
                       {typeof n.observation.ledger === "number" && (
-                        <> · {t("readiness.checked", { ledger: n.observation.ledger })}</>
+                        <>
+                          {" "}
+                          ·{" "}
+                          {t("readiness.checked", {
+                            ledger: n.observation.ledger,
+                          })}
+                        </>
                       )}
                     </p>
                     {!n.seen_at && (

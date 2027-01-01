@@ -28,4 +28,6 @@ it("renders exact human quantities from the actual signed testnet action", () =>
   expect(html).toContain("0.0000001");
   expect(html).not.toContain("1000000000");
   expect(html).toContain(review.draft.intent.recipient);
+  expect(html).toContain("XLM");
+  expect(html).toContain("MKOUT");
 });
