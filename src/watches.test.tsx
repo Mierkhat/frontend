@@ -154,6 +154,20 @@ it("refreshes alerts after another tab adds or removes a watch without re-admitt
   expect(host.innerHTML).not.toContain(keys[0]!);
   expect(host.innerHTML).not.toContain(keys[1]!);
 });
+it("applies a cross-tab removal that arrives during a row retry", async () => {
+  localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify([{ id: id(1), key: "a".repeat(64) }]));
+  let finish!: (state: WatchState) => void;
+  vi.mocked(request).mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(() => root.render(createElement(Alerts)));
+  const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent === t("watch.retry"));
+  await act(() => retry!.click());
+  localStorage.removeItem(WATCH_STORAGE_KEY);
+  await act(() => { window.dispatchEvent(new StorageEvent("storage", { key: WATCH_STORAGE_KEY })); });
+  await act(async () => { finish(watchState()); });
+  expect(host.querySelectorAll(".watch-card")).toHaveLength(0);
+  expect(request).toHaveBeenCalledTimes(2);
+});
 it("shows initial alert loading and recovers a failed remove action", async () => {
   localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{id:id(1),key:"a".repeat(64)}]));
   let resolve!: (v: unknown) => void;
