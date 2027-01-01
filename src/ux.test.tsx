@@ -6,8 +6,11 @@ import type { AccountState } from "@mierkhat/sdk";
 import { AmountField } from "./components/AmountField.js";
 import { validateAmount } from "./validation.js";
 import { Workspace } from "./pages/Workspace.js";
-import { MierkhatError } from "@mierkhat/sdk";
+import { MierkhatError, inspectSigned } from "@mierkhat/sdk";
+import { ReviewPanel } from "./components/Review.js";
+import committed from "../tests/fixtures/chain-success.json" with { type: "json" };
 import { api, bundles } from "./api.js";
+import { Home } from "./pages/Home.js";
 import { t } from "./copy.js";
 vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
@@ -20,6 +23,24 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(() => root.unmount()); host.remove(); });
+it("opens technical exit details without requesting a signature", async () => {
+  const bundle = bundles[0]!;
+  const review = inspectSigned(committed.envelopeXdr, bundle).review;
+  const onSign = vi.fn();
+  await act(() => root.render(createElement(ReviewPanel, {
+    review, bundle, onSign, onEdit: vi.fn(), onConfirm: vi.fn(), signing: false, confirmed: false,
+  })));
+  const summary = Array.from(host.querySelectorAll("summary")).find(
+    item => item.textContent === t("details.technical"),
+  )!;
+  const details = summary.closest("details")!;
+  expect(details.open).toBe(false);
+  await act(() => summary.click());
+  expect(details.open).toBe(true);
+  expect(details.textContent).toContain(review.profileHash);
+  expect(details.textContent).toContain(review.intentHash);
+  expect(onSign).not.toHaveBeenCalled();
+});
 it("gives precise errors without rounding financial inputs", () => {
   expect(validateAmount("1.0000001", 7).raw).toBe("10000001");
   expect(validateAmount("1.00000001", 7).issue).toBe("input.precision");
@@ -29,15 +50,134 @@ it("gives precise errors without rounding financial inputs", () => {
   expect(validateAmount("2", 7, { balanceRaw: "19999999" }).issue).toBe("exit.balance");
   expect(validateAmount("2", 7, { maximumRaw: "10000000" }).issue).toBe("exit.high_minimum");
 });
-it("associates the visible label and inline precision error with the input after blur", async () => {
-  await act(() => root.render(createElement(AmountField, { label: "Amount", value: "1.00000001", decimals: 7, unit: "MKA", onChange: () => {} })));
+it("describes the amount unit, hint, precision, and inline error without rounding", async () => {
+  await act(() => root.render(createElement(AmountField, {
+    label: "Amount",
+    value: "1.00000001",
+    decimals: 7,
+    unit: "MKA",
+    hint: "Enter the amount to send.",
+    onChange: () => {},
+  })));
   const input = host.querySelector("input")!;
+  const describedBy = input.getAttribute("aria-describedby")!.split(" ");
   expect(host.querySelector("label")!.htmlFor).toBe(input.id);
   expect(input.hasAttribute("aria-invalid")).toBe(false);
+  expect(host.querySelector("#" + input.id + "-unit")!.textContent).toBe("MKA");
+  expect(describedBy).toContain(input.id + "-unit");
+  expect(describedBy).toContain(input.id + "-precision");
+  expect(describedBy).toContain(input.id + "-hint");
   await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(input.getAttribute("aria-invalid")).toBe("true");
-  const error = document.getElementById(input.getAttribute("aria-describedby")!)!;
+  const error = host.querySelector(".field-error")!;
+  expect(input.getAttribute("aria-describedby")!.split(" ")).toContain(error.id);
   expect(error.textContent).toBe(t("input.precision", { decimals: 7 }));
+  expect(input.value).toBe("1.00000001");
+});
+it("compares balances and quote minimums exactly above the safe integer limit", async () => {
+  const amount = "9007199254740993";
+  const oneRawUnitMore = "9007199254740994";
+  const cases: {
+    value: string;
+    balanceRaw?: string;
+    maximumRaw?: string;
+    invalid: boolean;
+    issue?: "exit.balance" | "exit.high_minimum";
+  }[] = [
+    { value: amount, balanceRaw: amount, invalid: false },
+    {
+      value: oneRawUnitMore,
+      balanceRaw: amount,
+      invalid: true,
+      issue: "exit.balance",
+    },
+    { value: amount, maximumRaw: amount, invalid: false },
+    {
+      value: oneRawUnitMore,
+      maximumRaw: amount,
+      invalid: true,
+      issue: "exit.high_minimum",
+    },
+  ];
+
+  for (const [index, testCase] of cases.entries()) {
+    await act(() =>
+      root.render(
+        createElement(AmountField, {
+          key: index,
+          label: "Amount",
+          value: testCase.value,
+          decimals: 0,
+          unit: "MKA",
+          onChange: () => {},
+          balanceRaw: testCase.balanceRaw,
+          maximumRaw: testCase.maximumRaw,
+        }),
+      ),
+    );
+    const input = host.querySelector("input")!;
+    await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(input.getAttribute("aria-invalid") === "true").toBe(testCase.invalid);
+    expect(input.value).toBe(testCase.value);
+    expect(
+      validateAmount(testCase.value, 0, {
+        balanceRaw: testCase.balanceRaw,
+        maximumRaw: testCase.maximumRaw,
+      }).raw,
+    ).toBe(testCase.invalid ? undefined : amount);
+    if (testCase.issue)
+      expect(host.querySelector(".field-error")!.textContent).toBe(
+        t(testCase.issue, { decimals: 0 }),
+      );
+  }
+});
+it("keeps the home route headline and navigation available", async () => {
+  await act(() =>
+    root.render(
+      createElement(Home, {
+        bundle: bundles[0]!,
+        networkStatus: "checking",
+        error: undefined,
+        refresh: () => {},
+      }),
+    ),
+  );
+  expect(host.querySelector("main.home-page")).not.toBeNull();
+  expect(host.querySelector("h1")!.textContent).toContain(
+    t("home.headline_a"),
+  );
+  const links = [...host.querySelectorAll("a")].map(link =>
+    link.getAttribute("href"),
+  );
+  expect(links).toContain("/app");
+  expect(links).toContain("/activity");
+});
+it("updates the asset precision hint without changing a focused amount", async () => {
+  let value = "";
+  let decimals = 4;
+  const render = () => root.render(createElement(AmountField, {
+    label: "Amount", value, decimals, unit: "MKA",
+    onChange: next => { value = next; },
+  }));
+  await act(() => render());
+  const input = host.querySelector("input")!;
+  input.focus();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1.2345");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    render();
+  });
+  expect(value).toBe("1.2345");
+  expect(host.querySelector(".amount-field-unit small")!.textContent).toBe("Max 4 decimal places");
+
+  decimals = 2;
+  await act(() => render());
+  expect(host.querySelector(".amount-field-unit small")!.textContent).toBe("Max 2 decimal places");
+  expect(input.value).toBe("1.2345");
+  expect(document.activeElement).toBe(input);
+  await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  expect(input.value).toBe("1.2345");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
 });
 it("clears stale validation when the amount is deliberately emptied", async () => {
   let value = "1.00000001";
@@ -62,18 +202,27 @@ it("clears stale validation when the amount is deliberately emptied", async () =
 
   await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(input.getAttribute("aria-invalid")).toBe("true");
-  const error = document.getElementById(input.getAttribute("aria-describedby")!)!;
+  const error = host.querySelector(".field-error")!;
   expect(error.textContent).toBe(t("input.positive"));
 });
 it("ignores an old owner's delayed balance and never calls the parent after unmount", async () => {
   const b = bundles[0]!;
   let oldResolve!: (a: AccountState) => void, newResolve!: (a: AccountState) => void;
-  vi.mocked(api.account).mockImplementationOnce(() => new Promise(resolve => { oldResolve = resolve; }))
-    .mockImplementationOnce(() => new Promise(resolve => { newResolve = resolve; }));
+  const signals: AbortSignal[] = [];
+  vi.mocked(api.account).mockImplementationOnce((_owner, _epoch, signal) => {
+      signals.push(signal!);
+      return new Promise(resolve => { oldResolve = resolve; });
+    })
+    .mockImplementationOnce((_owner, _epoch, signal) => {
+      signals.push(signal!);
+      return new Promise(resolve => { newResolve = resolve; });
+    });
   const changed = vi.fn();
   const props = { bundle: b, connect: async () => {}, disconnect: () => {}, mode: "deposit" as const, onModeChange: () => {}, onAccountChange: changed };
   await act(() => root.render(createElement(Workspace, { ...props, identity: { address: "old", networkPassphrase: b.networkPassphrase } })));
   await act(() => root.render(createElement(Workspace, { ...props, identity: { address: "new", networkPassphrase: b.networkPassphrase } })));
+  expect(signals[0]!.aborted).toBe(true);
+  expect(signals[1]!.aborted).toBe(false);
   await act(async () => { oldResolve({ owner: "old", funded: true, tokens: [], sharesRaw: "100" } as unknown as AccountState); });
   expect(changed).not.toHaveBeenCalled();
   expect(api.account).toHaveBeenCalledTimes(2);

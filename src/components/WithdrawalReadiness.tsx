@@ -25,34 +25,52 @@ export function WithdrawalReadiness({
   const [result, setResult] = useState<Result>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<unknown>();
-  const generation = useRef(0);
+  const generation = useRef(0),
+    abort = useRef<AbortController | undefined>(undefined);
   const identity = `${owner}:${bundle.epoch}`;
   const identityRef = useRef(identity);
   identityRef.current = identity;
   useEffect(() => {
     generation.current++;
+    abort.current?.abort();
+    abort.current = undefined;
     setResult(undefined);
     setError(undefined);
     setBusy(false);
     if (autoCheck) void check();
     return () => {
       generation.current++;
+      abort.current?.abort();
+      abort.current = undefined;
     };
   }, [owner, bundle.epoch]);
   async function check() {
     const g = ++generation.current;
     const requestIdentity = identityRef.current;
+    const controller = new AbortController();
+    abort.current?.abort();
+    abort.current = controller;
     setBusy(true);
     setError(undefined);
     try {
-      const r = await api.readiness(owner, bundle.epoch);
-      if (g === generation.current && requestIdentity === identityRef.current) setResult(r);
+      const r = await api.readiness(owner, bundle.epoch, controller.signal);
+      if (
+        g === generation.current &&
+        requestIdentity === identityRef.current &&
+        !controller.signal.aborted
+      )
+        setResult(r);
     } catch (e) {
-      if (g === generation.current && requestIdentity === identityRef.current) {
+      if (
+        g === generation.current &&
+        requestIdentity === identityRef.current &&
+        !controller.signal.aborted
+      ) {
         setError(e);
         setResult(undefined);
       }
     } finally {
+      if (abort.current === controller) abort.current = undefined;
       if (g === generation.current && requestIdentity === identityRef.current) setBusy(false);
     }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Wallet, ChevronLeft } from "lucide-react";
 import {
   formatAmount,
@@ -29,6 +29,7 @@ export function WithdrawalConfirmation({
   onRefresh: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const reasonId = useId();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -37,6 +38,7 @@ export function WithdrawalConfirmation({
     return () => clearInterval(timer);
   }, [review.envelopeDigest]);
   const stale = now / 1000 - Number(review.preparedTime) > 20;
+  const disabled = signing || !confirmed || stale;
   const token = bundle.tokens.find(
     (token) => token.address === bundle.profile.settlement,
   )!;
@@ -49,7 +51,7 @@ export function WithdrawalConfirmation({
       <h2 ref={heading} tabIndex={-1}>
         {t("withdrawal.wallet_heading")}
       </h2>
-      <p>
+      <p id={signing ? reasonId : undefined} role={signing ? "status" : undefined}>
         {t(signing ? "withdrawal.wallet_waiting" : "withdrawal.wallet_intro")}
       </p>
       <ReviewSummary
@@ -84,7 +86,7 @@ export function WithdrawalConfirmation({
       </dl>
       <p className="fine-print">{t("review.failure_fee")}</p>
       {stale && !signing ? (
-        <p className="notice" role="status">
+        <p className="notice" role="status" id={reasonId}>
           {t("review.stale")}
         </p>
       ) : (
@@ -98,10 +100,16 @@ export function WithdrawalConfirmation({
           <span>{t("review.confirm")}</span>
         </label>
       )}
+      {!signing && !stale && !confirmed && (
+        <p className="fine-print" id={reasonId} role="status">
+          {t("review.confirm_to_sign")}
+        </p>
+      )}
       <div className="action-buttons">
         <button
           className="button"
-          disabled={signing || !confirmed || stale}
+          disabled={disabled}
+          aria-describedby={disabled ? reasonId : undefined}
           onClick={onSign}
         >
           {signing ? (

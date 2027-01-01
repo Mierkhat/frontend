@@ -60,6 +60,8 @@ import { WatchButton } from "../components/Watches.js";
 import { RedemptionOutput } from "../components/RedemptionOutput.js";
 import { WithdrawalProgress } from "../components/WithdrawalProgress.js";
 import { WithdrawalConfirmation } from "../components/WithdrawalConfirmation.js";
+import { SettlementBreakdown } from "../components/SettlementBreakdown.js";
+import { WithdrawalQuoteUnits } from "../components/WithdrawalQuoteUnits.js";
 import { minimumAfterQuote, sharePreset, remainingPosition } from "../withdrawal.js";
 import { hasUnsavedUnsignedWithdrawal } from "../draftGuard.js";
 import { useDraftGuard } from "../useDraftGuard.js";
@@ -152,6 +154,7 @@ export function Workspace({
     [balanceLoading, setBalanceLoading] = useState(false),
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
+    balanceAbort = useRef<AbortController | undefined>(undefined),
     balanceRequest = useRef<
       | {
           owner: string;
@@ -161,7 +164,8 @@ export function Workspace({
         }
       | undefined
     >(undefined);
-  const busyRef = useRef(false);
+  const busyRef = useRef(false),
+    workId = useRef(0);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
     undefined,
   );
@@ -186,9 +190,19 @@ export function Workspace({
     onLockChange?.(busy || signing || !!unsent);
   }, [busy, signing, unsent, onLockChange]);
   const owner = identity?.address,
+    networkPassphrase = identity?.networkPassphrase,
+    wrongNetwork =
+      !!identity && networkPassphrase !== bundle.networkPassphrase,
+    identityKey = `${owner ?? ""}\0${networkPassphrase ?? ""}`,
+    previousIdentity = useRef(identityKey),
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
     )!,
+    minimumRaw = validateAmount(minimum, settlement.decimals).raw,
+    minimumUnreachable =
+      !!quote &&
+      minimumRaw !== undefined &&
+      BigInt(minimumRaw) > BigInt(quote.receiveRaw),
     quoteFresh = !!quote && isExitQuoteFresh(quote.timestamp, quoteClock),
     quoteAge = quote
       ? Number.isFinite(Number(quote.timestamp))
@@ -208,17 +222,19 @@ export function Workspace({
     return () => window.clearInterval(timer);
   }, [quote]);
   const refresh = useCallback(async () => {
-    if (!owner) return undefined;
+    if (!owner || wrongNetwork) return undefined;
     const pending = balanceRequest.current;
     if (pending?.owner === owner && pending.epoch === bundle.epoch)
       return pending.promise;
     const g = balanceGeneration.current;
+    const abort = new AbortController();
+    balanceAbort.current = abort;
     setBalanceLoading(true);
     const requestId = Symbol(),
       request = Promise.resolve().then(async () => {
         try {
-          const result = await api.account(owner, bundle.epoch);
-          if (g !== balanceGeneration.current) return undefined;
+          const result = await api.account(owner, bundle.epoch, abort.signal);
+          if (g !== balanceGeneration.current || abort.signal.aborted) return undefined;
           if (result.owner !== owner)
             throw new MierkhatError("AccountOwner", "service.unavailable");
           setAccount(result);
@@ -229,6 +245,7 @@ export function Workspace({
           if (g === balanceGeneration.current) setBalanceError(e);
           return undefined;
         } finally {
+          if (balanceAbort.current === abort) balanceAbort.current = undefined;
           if (balanceRequest.current?.requestId === requestId)
             balanceRequest.current = undefined;
           if (g === balanceGeneration.current) setBalanceLoading(false);
@@ -241,9 +258,13 @@ export function Workspace({
       promise: request,
     };
     return request;
-  }, [owner, bundle.epoch, onAccountChange]);
+  }, [owner, wrongNetwork, bundle.epoch, onAccountChange]);
   useEffect(() => {
-    setAccount(initialAccount?.owner === owner ? initialAccount : undefined);
+    setAccount(
+      !wrongNetwork && initialAccount?.owner === owner
+        ? initialAccount
+        : undefined,
+    );
     setBalanceError(undefined);
     setBalanceLoading(false);
     void refresh();
@@ -253,14 +274,26 @@ export function Workspace({
     return () => {
       clearInterval(timer);
       balanceGeneration.current++;
+      balanceAbort.current?.abort();
+      balanceAbort.current = undefined;
       balanceRequest.current = undefined;
       generation.current++;
       controller.current.invalidate();
     };
-  }, [refresh]);
+  }, [refresh, wrongNetwork]);
+  useEffect(() => {
+    if (previousIdentity.current === identityKey) return;
+    previousIdentity.current = identityKey;
+    workId.current++;
+    busyRef.current = false;
+    setBusy(false);
+    invalidate();
+  }, [identityKey]);
   useEffect(() => {
     if (!freshAccountToken) return;
     balanceGeneration.current++;
+    balanceAbort.current?.abort();
+    balanceAbort.current = undefined;
     balanceRequest.current = undefined;
     generation.current++;
     controller.current.invalidate();
@@ -356,17 +389,22 @@ export function Workspace({
   }
   async function work(fn: () => Promise<void>) {
     if (prompt.current) return;
+    const id = ++workId.current;
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
       await fn();
     } catch (e) {
-      setError(e);
-      setErrorFocusRequest((request) => request + 1);
+      if (id === workId.current) {
+        setError(e);
+        setErrorFocusRequest((request) => request + 1);
+      }
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (id === workId.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
   const [fundCooldownSeconds, setFundCooldownSeconds] = useState<number>();
@@ -510,7 +548,10 @@ export function Workspace({
             trustAssets: [],
           },
           r = await api.setupPrepare(d, bundle.epoch);
-        verifySetup(r, d, bundle, await reviewLedger(reader, owner));
+        if (g !== generation.current) return;
+        const ledger = await reviewLedger(reader, owner);
+        if (g !== generation.current) return;
+        verifySetup(r, d, bundle, ledger);
         if (g === generation.current) setSetup(r);
         return;
       }
@@ -531,8 +572,7 @@ export function Workspace({
         setQuote(currentQuote);
       }
       setWithdrawalStage("preparing");
-      if (BigInt(min) > BigInt(currentQuote.receiveRaw))
-        throw new MierkhatError("Minimum", "exit.high_minimum");
+      if (BigInt(min) > BigInt(currentQuote.receiveRaw)) return;
       const l = await latestLedger(reader),
         floor = (v: string) => {
           const n = (BigInt(v) * (10000n - BigInt(movement))) / 10000n;
@@ -652,8 +692,10 @@ export function Workspace({
         );
       else await run();
     } catch (e) {
-      setError(e);
-      setErrorFocusRequest((request) => request + 1);
+      if (g === generation.current) {
+        setError(e);
+        setErrorFocusRequest((request) => request + 1);
+      }
     } finally {
       prompt.current = false;
       setSigning(false);
@@ -679,7 +721,7 @@ export function Workspace({
       location.assign("/receipt/" + r.hash);
     });
   }
-  const currentAccount = account?.owner === owner ? account : undefined,
+  const currentAccount = !wrongNetwork && account?.owner === owner ? account : undefined,
     trusted =
       currentAccount?.funded &&
       currentAccount.tokens.every((t) => t.trusted),
@@ -1311,6 +1353,11 @@ export function Workspace({
                             outputDecimals={settlement.decimals}
                             outputSymbol={settlement.symbol}
                           />
+                          <SettlementBreakdown
+                            quote={quote}
+                            bundle={bundle}
+                            feeCeilingStroops={bundle.feeCeilingStroops}
+                          />
                           <details className="internal-quote-details">
                             <summary>
                               {t("redemption.internal_details")}
@@ -1374,6 +1421,15 @@ export function Workspace({
                             maximumRaw={quote.receiveRaw} disabled={busy || sizeMode === "target"}
                             hint={t("exit.minimum_note")}
                           />
+                          {minimumUnreachable && (
+                            <p
+                              className="quote-freshness minimum-unreachable"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {t("exit.minimum_unreachable")}
+                            </p>
+                          )}
                           <WatchButton
                             owner={owner!}
                             bundle={bundle}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpRight, ShieldCheck, Clock, Share2 } from "lucide-react";
 import {
   formatAmount,
@@ -75,12 +75,20 @@ export function ReviewPanel({
   changed?: boolean;
 }) {
   const heading = useReviewHeading(review.envelopeDigest);
+  const reasonId = useId();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   const stale = now / 1000 - Number(review.preparedTime) > 20;
+  const disabledReason = stale
+    ? t("review.stale")
+    : signing
+      ? t("review.waiting_to_sign")
+      : !onNext && !confirmed
+        ? t("review.confirm_to_sign")
+        : undefined;
   const token = bundle.tokens.find(
     (v) => v.address === bundle.profile.settlement,
   )!;
@@ -102,22 +110,26 @@ export function ReviewPanel({
       </h2>
       <RedemptionOutput bundle={bundle} />
       <p className="muted">{t("review.intro")}</p>
-      <div className="review-amounts">
+      <dl className="review-amounts">
         <div>
-          <span>{t("success.spent")}</span>
-          <strong>
-            {formatAmount(review.draft.intent.shares, bundle.shareDecimals)}
-            <small>{t("app.shares_unit")}</small>
-          </strong>
+          <dt>{t("success.spent")}</dt>
+          <dd>
+            <strong>
+              {formatAmount(review.draft.intent.shares, bundle.shareDecimals)}
+              <small>{t("app.shares_unit")}</small>
+            </strong>
+          </dd>
         </div>
         <div className="minimum-result">
-          <span>{t("review.signed_minimum")}</span>
-          <strong>
-            {formatAmount(review.draft.intent.min_receive, token.decimals)}
-            <small>{token.symbol}</small>
-          </strong>
+          <dt>{t("review.signed_minimum")}</dt>
+          <dd>
+            <strong>
+              {formatAmount(review.draft.intent.min_receive, token.decimals)}
+              <small>{token.symbol}</small>
+            </strong>
+          </dd>
         </div>
-      </div>
+      </dl>
       <ReviewSummary
         quoteEstimateRaw={review.expectedReceiveRaw}
         signedMinimumRaw={review.draft.intent.min_receive}
@@ -206,14 +218,21 @@ export function ReviewPanel({
         value={review.draft.intent.recipient}
       />
       <details className="review-details">
-        <summary>{t("details.raw")}</summary>
+        <summary>{t("details.technical")}</summary>
+        <Identity
+          label={t("details.profile_hash")}
+          value={review.profileHash}
+        />
+        <Identity
+          label={t("details.intent_hash")}
+          value={review.intentHash}
+        />
         <Identity label={t("contracts.guard")} value={bundle.guard} link />
-        <Identity label={t("contracts.profile")} value={review.profileHash} />
         <Identity label={t("contracts.asset")} value={token.address} link />
       </details>
       <p className="fine-print">{t("review.failure_fee")}</p>
       {stale ? (
-        <div className="notice" role="status">
+        <div id={reasonId} className="notice" role="status">
           {t("review.stale")}
         </div>
       ) : !onNext ? (
@@ -227,10 +246,16 @@ export function ReviewPanel({
           <span>{t("review.confirm")}</span>
         </label>
       ) : null}
+      {!stale && disabledReason && (
+        <p id={reasonId} className="fine-print" role="status">
+          {disabledReason}
+        </p>
+      )}
       <div className="action-buttons">
         <button
           className="button"
           disabled={signing || (!onNext && !confirmed) || stale}
+          aria-describedby={disabledReason ? reasonId : undefined}
           onClick={onNext ?? onSign}
         >
           {signing ? <Busy /> : t(onNext ? "withdrawal.next" : "action.sign")}
@@ -296,6 +321,7 @@ export function SetupPanel({
   onConfirm: () => void;
 }) {
   const heading = useReviewHeading(review.envelopeDigest);
+  const reasonId = useId();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -303,7 +329,14 @@ export function SetupPanel({
   }, []);
   const stale = now / 1000 - Number(review.preparedTime) > 20,
     isDeposit = review.draft.kind === "deposit",
-    isRestore = review.draft.kind === "restore";
+    isRestore = review.draft.kind === "restore",
+    disabledReason = stale
+      ? t("review.stale")
+      : signing
+        ? t("review.waiting_to_sign")
+        : !confirmed
+          ? t("review.confirm_to_sign")
+          : undefined;
   return (
     <section className="review-panel">
       <span className="section-label">
@@ -352,15 +385,20 @@ export function SetupPanel({
         </>
       ) : isDeposit ? (
         <>
-          <div className="review-amounts">
+          <dl className="review-amounts">
             <div>
-              <span>{t("deposit.expected_shares")}</span>
-              <strong>
-                {formatAmount(review.expectedSharesRaw, bundle.shareDecimals)}
-                <small>{t("app.shares_unit")}</small>
-              </strong>
+              <dt>{t("deposit.expected_shares")}</dt>
+              <dd>
+                <strong>
+                  {formatAmount(
+                    review.expectedSharesRaw,
+                    bundle.shareDecimals,
+                  )}
+                  <small>{t("app.shares_unit")}</small>
+                </strong>
+              </dd>
             </div>
-          </div>
+          </dl>
           {bundle.profile.assets.map((a, i) => {
             const asset = bundle.tokens.find((v) => v.address === a.asset)!;
             return (
@@ -408,7 +446,7 @@ export function SetupPanel({
         </div>
       </dl>
       {stale ? (
-        <p className="notice" role="status">
+        <p id={reasonId} className="notice" role="status">
           {t("review.stale")}
         </p>
       ) : (
@@ -422,11 +460,17 @@ export function SetupPanel({
           <span>{t("review.confirm")}</span>
         </label>
       )}
+      {!stale && disabledReason && (
+        <p id={reasonId} className="fine-print" role="status">
+          {disabledReason}
+        </p>
+      )}
       <div className="action-buttons">
         <button
           className="button"
           onClick={onSign}
           disabled={!confirmed || signing || stale}
+          aria-describedby={disabledReason ? reasonId : undefined}
         >
           {signing ? <Busy /> : t("common.approve")}
           <ArrowUpRight {...icon} />

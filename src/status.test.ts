@@ -54,6 +54,27 @@ function mockBackendError(
   );
 }
 
+it("keeps an aborted read separate from service failure and an unverified transaction", async () => {
+  const controller = new AbortController();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init?: RequestInit) => {
+      const signal = init?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        const fail = () =>
+          reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted) fail();
+        else signal?.addEventListener("abort", fail);
+      });
+    }),
+  );
+  const getTransaction = vi.spyOn(reader, "getTransaction");
+  const pending = api.status(FIXTURE_HASH, "testnet", controller.signal);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(getTransaction).not.toHaveBeenCalled();
+});
+
 it("returns the backend result unchanged when the service is available", async () => {
   mockBackendOk(backendObservation);
   const result = await api.status(FIXTURE_HASH);

@@ -12,6 +12,9 @@ import {
   Activity,
   ReceiptPage,
   classifyReceiptVerification,
+  receiptExport,
+  RECEIPT_EXPORT_FORMAT,
+  isActivityStorageKey,
   normalizeActivityHash,
 } from "./pages/Activity.js";
 import { shorten } from "./components/Shared.js";
@@ -53,6 +56,122 @@ afterEach(async () => {
     root.unmount();
   });
   host.remove();
+});
+
+describe("Activity storage changes from other tabs (#93)", () => {
+  it("refreshes relevant records promptly, keeps pending evidence unconfirmed, and does not duplicate the public hash", async () => {
+    const record: RecoveryRecord = {
+      environment: "testnet",
+      epoch: bundles[0]!.epoch,
+      hash: PUBLIC_HASH,
+      intentHash: "",
+      kind: "exit",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    seedPendingRecord(record);
+
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+
+    rememberObservation(
+      record,
+      {
+        hash: PUBLIC_HASH,
+        state: "pending",
+        observedAt: "2026-01-01T00:00:01.000Z",
+      },
+      localStorage,
+    );
+
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: `mierkhat.pending.testnet.${PUBLIC_HASH}`,
+          storageArea: localStorage,
+        }),
+      );
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+    const row = host.querySelector(".activity-row")!;
+    expect(row.textContent).toContain(t("activity.pending_state"));
+    expect(row.textContent).not.toContain(t("activity.succeeded_state"));
+    expect(isActivityStorageKey("mierkhat.theme")).toBe(false);
+    expect(isActivityStorageKey("mierkhat.pending.testnet." + PUBLIC_HASH)).toBe(
+      true,
+    );
+  });
+
+  it("adds terminal evidence once and clears the activity view when storage is cleared", async () => {
+    const record: RecoveryRecord = {
+      environment: "testnet",
+      epoch: bundles[0]!.epoch,
+      hash: PUBLIC_HASH,
+      intentHash: "",
+      kind: "exit",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    seedPendingRecord(record);
+    rememberObservation(
+      record,
+      {
+        hash: PUBLIC_HASH,
+        state: "succeeded",
+        observedAt: "2026-01-01T00:00:02.000Z",
+      },
+      localStorage,
+    );
+
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: `mierkhat.terminal.testnet.${PUBLIC_HASH}`,
+          storageArea: localStorage,
+        }),
+      );
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
+    expect(host.querySelector(".activity-row")?.textContent).toContain(t("activity.succeeded_state"));
+
+    localStorage.clear();
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+
+    expect(host.querySelectorAll(".activity-row")).toHaveLength(0);
+    expect(host.textContent).toContain(t("activity.empty"));
+  });
+});
+
+it("keeps active filters visible and clears them without changing unknown evidence", async () => {
+  seedPendingRecord({
+    environment: "testnet", epoch: bundles[0]!.epoch, hash: PUBLIC_HASH,
+    intentHash: "", kind: "exit", createdAt: "2026-01-01T00:00:00.000Z",
+  }, { hash: PUBLIC_HASH, state: "unknown", observedAt: "2026-01-01T00:00:01.000Z" });
+  await act(() => root.render(createElement(Activity)));
+  const filters = host.querySelectorAll<HTMLSelectElement>(".activity-controls select");
+  await act(() => {
+    filters[0]!.value = "terminal";
+    filters[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(() => {
+    filters[1]!.value = "migration";
+    filters[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(Array.from(filters, filter => filter.value)).toEqual(["terminal", "migration"]);
+  expect(host.textContent).toContain(t("activity.filtered_empty"));
+  expect(host.textContent).not.toContain(t("activity.empty"));
+  await act(() => host.querySelector<HTMLButtonElement>(".empty-state button")!.click());
+  expect(Array.from(filters, filter => filter.value)).toEqual(["all", "all"]);
+  expect(host.querySelector(".activity-row")?.textContent).toContain(t("activity.unknown_state"));
 });
 
 describe("Activity full hash copy action (#92)", () => {
@@ -171,6 +290,23 @@ describe("Activity transaction hash lookup (#91)", () => {
     expect(input.value).toBe(` ${PUBLIC_HASH} `);
     expect(normalizeActivityHash(input.value)).toBe(PUBLIC_HASH);
   });
+
+  it("distinguishes blocked recovery storage from an empty history", async () => {
+    const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new Error("Storage blocked");
+    });
+
+    await act(async () => {
+      root.render(createElement(Activity));
+    });
+
+    expect(host.textContent).toContain(t("activity.storage_unavailable"));
+    expect(host.textContent).not.toContain(t("activity.empty"));
+    expect(host.textContent).toContain(t("activity.storage_unavailable_note"));
+    expect(host.querySelector("#lookup-hash")).toBeTruthy();
+
+    storage.mockRestore();
+  });
 });
 
 describe("Receipt verification visibility (#94)", () => {
@@ -229,6 +365,8 @@ describe("Receipt verification visibility (#94)", () => {
       receipt: {
         owner: PUBLIC_OWNER,
         profileHash: bundle.profileHash,
+        ledger: 123456,
+        timestamp: "1700000000",
         sharesSpent: "10000000",
         received: "9500000",
       } as Observation["receipt"],
@@ -242,6 +380,10 @@ describe("Receipt verification visibility (#94)", () => {
     const verification = host.querySelector("[data-verification]");
     expect(verification?.getAttribute("data-verification")).toBe("decoded");
     expect(verification?.textContent).toBe(t("receipt.verification_decoded"));
+    expect(host.querySelector("[data-public-ledger]")?.textContent).toBe("123456");
+    expect(host.querySelector("[data-public-timestamp]")?.textContent).toBe(
+      new Date(1700000000000).toLocaleString(),
+    );
   });
 
   it("renders confirmed without return metadata copy when confirmed without decoded guard receipt", async () => {
@@ -265,10 +407,12 @@ describe("Receipt verification visibility (#94)", () => {
     );
   });
 
-  it("renders currently unconfirmed copy for an unknown result without exposing private wallet material", async () => {
+  it("renders a public hash lookup without stored records as unconfirmed without exposing private wallet material", async () => {
+    expect(localStorage.length).toBe(0);
     vi.mocked(api.status).mockResolvedValueOnce({
       hash: PUBLIC_HASH,
       state: "unknown",
+      ledger: 123456,
       observedAt: "2026-01-01T00:00:00.000Z",
     });
 
@@ -284,11 +428,136 @@ describe("Receipt verification visibility (#94)", () => {
 
     const verification = host.querySelector("[data-verification]");
     expect(verification?.getAttribute("data-verification")).toBe("unconfirmed");
+    expect(host.querySelector("[data-public-ledger], [data-public-timestamp]")).toBeNull();
     expect(verification?.textContent).toBe(
       t("receipt.verification_unconfirmed"),
     );
     expect(host.textContent).toContain(t("activity.unknown_state"));
     expect(host.textContent).not.toContain(t("withdrawal.confirmed"));
+    expect(vi.mocked(api.status)).toHaveBeenCalledWith(PUBLIC_HASH, undefined, expect.any(AbortSignal));
+    expect(host.textContent).not.toContain(PUBLIC_OWNER);
+  });
+});
+
+describe("Versioned receipt JSON export (#96)", () => {
+  const bundle = bundles[0]!;
+
+  it("exports a format identifier for confirmed, receipt-less, and pending observations without signed data", () => {
+    const confirmed: Observation = {
+      hash: PUBLIC_HASH,
+      state: "succeeded",
+      ledger: 123456,
+      actualFee: "55724",
+      rawStatus: "SUCCESS",
+      observedAt: "2026-01-01T00:00:00.000Z",
+      receipt: {
+        intentId: "a".repeat(64),
+        intentHash: "b".repeat(64),
+        profileHash: bundle.profileHash,
+        owner: PUBLIC_OWNER,
+        sharesSpent: "10000000",
+        received: "9500000",
+        withdrawn: ["5000000"],
+        swappedOut: ["4750000"],
+        ledger: 123456,
+        timestamp: "1767225600",
+      },
+      signedXdr: "signed-secret-envelope",
+    } as Observation;
+    const receiptLess: Observation = {
+      hash: PUBLIC_HASH,
+      state: "succeeded",
+      ledger: 123456,
+      observedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const pending: Observation = {
+      hash: PUBLIC_HASH,
+      state: "pending",
+      observedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const exported = JSON.stringify(
+      [confirmed, receiptLess, pending].map((observation) =>
+        receiptExport(PUBLIC_HASH, bundle, observation),
+      ),
+    );
+    expect(exported).toContain(RECEIPT_EXPORT_FORMAT);
+    for (const observation of [confirmed, receiptLess, pending]) {
+      const data = receiptExport(PUBLIC_HASH, bundle, observation);
+      expect(data.format).toBe(RECEIPT_EXPORT_FORMAT);
+      expect(data.transaction).toBe(PUBLIC_HASH);
+      expect(data.observation.state).toBe(observation.state);
+      expect(data.observation).not.toHaveProperty("signedXdr");
+    }
+    expect(exported).not.toContain("signed-secret-envelope");
+    expect(exported).not.toContain("secret");
+  });
+
+  it.each([
+    ["succeeded", "decoded"],
+    ["succeeded", "confirmed_no_metadata"],
+    ["pending", "unconfirmed"],
+    ["unknown", "unconfirmed"],
+  ] as const)("downloads %s evidence with %s verification", async (state, verification) => {
+    const observation = {
+      hash: PUBLIC_HASH,
+      state,
+      observedAt: "2026-01-01T00:00:00.000Z",
+      signedXdr: "secret-envelope",
+      ...(verification === "decoded" && {
+        receipt: {
+          owner: PUBLIC_OWNER,
+          profileHash: bundle.profileHash,
+          ledger: 123456,
+          timestamp: "1700000000",
+          sharesSpent: "10000000",
+          received: "9500000",
+          signedXdr: "secret-nested-envelope",
+        },
+      }),
+    } as Observation;
+    vi.mocked(api.status).mockResolvedValueOnce(observation);
+    const blobs: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      blobs.push(blob as Blob);
+      return "blob:receipt";
+    });
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    try {
+      await act(async () => {
+        root.render(
+          createElement(ReceiptPage, {
+            hash: PUBLIC_HASH,
+            bundle,
+            autoRefreshIntervalMs: 60000,
+          }),
+        );
+      });
+      const download = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(t("receipt.download")),
+      );
+      expect(download).toBeTruthy();
+      await act(async () => {
+        download!.click();
+      });
+      expect(blobs).toHaveLength(1);
+      const data = JSON.parse(await blobs[0]!.text());
+      expect(data.format).toBe(RECEIPT_EXPORT_FORMAT);
+      expect(data.observation.state).toBe(state);
+      if (verification === "decoded")
+        expect(data.observation.receipt.received).toBe("9500000");
+      else expect(data.observation.receipt).toBeUndefined();
+      expect(JSON.stringify(data)).not.toContain("secret");
+      expect(
+        host.querySelector("[data-verification]")?.getAttribute("data-verification"),
+      ).toBe(verification);
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+      click.mockRestore();
+    }
   });
 });
 
