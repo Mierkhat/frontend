@@ -218,7 +218,7 @@ export function MierkhatReview(props: MierkhatReviewProps) {
         <dt>{t("contracts.asset")}</dt>
         <dd>{migration ? migration.destination.address : token.address}</dd>
         <dt>{t("action.shares")}</dt>
-        <dd>{formatAmount(shownDraft.intent.shares, bundle.shareDecimals)}</dd>
+        <dd>{formatAmount(shownDraft.intent.shares, bundle.shareDecimals)} {t("app.shares_unit")}</dd>
         <dt>{t(migration ? "migration.minimum" : "action.minimum")}</dt>
         <dd>
           {formatAmount(

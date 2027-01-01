@@ -63,6 +63,14 @@ import { WithdrawalConfirmation } from "../components/WithdrawalConfirmation.js"
 import { minimumAfterQuote, sharePreset, remainingPosition } from "../withdrawal.js";
 import { hasUnsavedUnsignedWithdrawal } from "../draftGuard.js";
 import { useDraftGuard } from "../useDraftGuard.js";
+const EXIT_QUOTE_FRESHNESS_MS = 20_000;
+function isExitQuoteFresh(timestamp: string, now: number) {
+  const quotedAt = Number(timestamp) * 1000;
+  return (
+    Number.isFinite(quotedAt) &&
+    now - quotedAt <= EXIT_QUOTE_FRESHNESS_MS
+  );
+}
 export interface WalletIdentity {
   address: string;
   networkPassphrase: string;
@@ -124,6 +132,7 @@ export function Workspace({
     [minimumEdited, setMinimumEdited] = useState(false),
     [movement, setMovement] = useState("50"),
     [quote, setQuote] = useState<ExitQuote>(),
+    [quoteClock, setQuoteClock] = useState(Date.now()),
     [review, setReview] = useState<Review>(),
     [setup, setSetup] = useState<SetupReview>(),
     [busy, setBusy] = useState(false),
@@ -143,7 +152,15 @@ export function Workspace({
     [balanceLoading, setBalanceLoading] = useState(false),
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
-    balanceRequest = useRef<Promise<AccountState> | undefined>(undefined);
+    balanceRequest = useRef<
+      | {
+          owner: string;
+          epoch: string;
+          requestId: symbol;
+          promise: Promise<AccountState | undefined>;
+        }
+      | undefined
+    >(undefined);
   const busyRef = useRef(false);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
     undefined,
@@ -171,25 +188,64 @@ export function Workspace({
   const owner = identity?.address,
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
-    )!;
+    )!,
+    minimumRaw = validateAmount(minimum, settlement.decimals).raw,
+    minimumUnreachable =
+      !!quote &&
+      minimumRaw !== undefined &&
+      BigInt(minimumRaw) > BigInt(quote.receiveRaw),
+    quoteFresh = !!quote && isExitQuoteFresh(quote.timestamp, quoteClock),
+    quoteAge = quote
+      ? Number.isFinite(Number(quote.timestamp))
+        ? `${Math.max(
+            0,
+            Math.floor(quoteClock / 1000 - Number(quote.timestamp)),
+          )}s`
+        : t("common.unknown")
+      : "";
+  const balanceContext = useRef({ owner, epoch: bundle.epoch });
+  balanceContext.current = { owner, epoch: bundle.epoch };
+  useEffect(() => {
+    if (!quote) return;
+    const updateClock = () => setQuoteClock(Date.now());
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, [quote]);
   const refresh = useCallback(async () => {
-    if (!owner || balanceRequest.current) return;
+    if (!owner) return undefined;
+    const pending = balanceRequest.current;
+    if (pending?.owner === owner && pending.epoch === bundle.epoch)
+      return pending.promise;
     const g = balanceGeneration.current;
-    const request = api.account(owner, bundle.epoch);
-    balanceRequest.current = request;
     setBalanceLoading(true);
-    try {
-      const result = await request;
-      if (g !== balanceGeneration.current) return;
-      setAccount(result);
-      setBalanceError(undefined);
-      onAccountChange?.(result, bundle);
-    } catch (e) {
-      if (g === balanceGeneration.current) setBalanceError(e);
-    } finally {
-      if (balanceRequest.current === request) balanceRequest.current = undefined;
-      if (g === balanceGeneration.current) setBalanceLoading(false);
-    }
+    const requestId = Symbol(),
+      request = Promise.resolve().then(async () => {
+        try {
+          const result = await api.account(owner, bundle.epoch);
+          if (g !== balanceGeneration.current) return undefined;
+          if (result.owner !== owner)
+            throw new MierkhatError("AccountOwner", "service.unavailable");
+          setAccount(result);
+          setBalanceError(undefined);
+          onAccountChange?.(result, bundle);
+          return result;
+        } catch (e) {
+          if (g === balanceGeneration.current) setBalanceError(e);
+          return undefined;
+        } finally {
+          if (balanceRequest.current?.requestId === requestId)
+            balanceRequest.current = undefined;
+          if (g === balanceGeneration.current) setBalanceLoading(false);
+        }
+      });
+    balanceRequest.current = {
+      owner,
+      epoch: bundle.epoch,
+      requestId,
+      promise: request,
+    };
+    return request;
   }, [owner, bundle.epoch, onAccountChange]);
   useEffect(() => {
     setAccount(initialAccount?.owner === owner ? initialAccount : undefined);
@@ -276,6 +332,27 @@ export function Workspace({
     setMinimumEdited(false);
     watched.current = undefined;
   }
+  async function useAvailableShares() {
+    const context = balanceContext.current,
+      latest = await refresh();
+    if (
+      !latest ||
+      latest.owner !== context.owner ||
+      balanceContext.current.owner !== context.owner ||
+      balanceContext.current.epoch !== context.epoch
+    )
+      return;
+    if (latest.sharesRaw === undefined) {
+      setBalanceError(
+        new MierkhatError("ShareBalance", "service.unavailable"),
+      );
+      return;
+    }
+    invalidate();
+    setQuote(undefined);
+    watched.current = undefined;
+    setShares(formatAmount(latest.sharesRaw, bundle.shareDecimals));
+  }
   function changeMode(v: "exit" | "deposit") {
     invalidate();
     onModeChange(v);
@@ -296,6 +373,30 @@ export function Workspace({
       busyRef.current = false;
       setBusy(false);
     }
+  }
+  const [fundCooldownSeconds, setFundCooldownSeconds] = useState<number>();
+  async function fundTestnetXlm() {
+    setFundCooldownSeconds(undefined);
+    await work(async () => {
+      try {
+        await api.fund(assertAccount());
+        await refresh();
+      } catch (e) {
+        // Keep the draft inputs and wallet session intact on funding errors
+        // (including rate-limit cooldowns) so the user can retry in place.
+        if (
+          e instanceof MierkhatError &&
+          e.copyKey === "service.rate_limited" &&
+          "retryAfterSeconds" in e &&
+          typeof e.retryAfterSeconds === "number" &&
+          Number.isSafeInteger(e.retryAfterSeconds) &&
+          e.retryAfterSeconds > 0
+        ) {
+          setFundCooldownSeconds(e.retryAfterSeconds);
+        }
+        throw e;
+      }
+    });
   }
   function assertAccount(): string {
     if (!identity || identity.networkPassphrase !== bundle.networkPassphrase)
@@ -425,7 +526,7 @@ export function Workspace({
       if (!quote || quote.sharesRaw !== rawShares)
         throw new MierkhatError("QuoteRequired", "exit.empty");
       let currentQuote = quote;
-      if (Date.now() / 1000 - Number(currentQuote.timestamp) > 20) {
+      if (!isExitQuoteFresh(currentQuote.timestamp, Date.now())) {
         setWithdrawalStage("refreshing");
         currentQuote = await api.quote(owner, rawShares, bundle.epoch);
         if (g !== generation.current) return;
@@ -435,8 +536,7 @@ export function Workspace({
         setQuote(currentQuote);
       }
       setWithdrawalStage("preparing");
-      if (BigInt(min) > BigInt(currentQuote.receiveRaw))
-        throw new MierkhatError("Minimum", "exit.high_minimum");
+      if (BigInt(min) > BigInt(currentQuote.receiveRaw)) return;
       const l = await latestLedger(reader),
         floor = (v: string) => {
           const n = (BigInt(v) * (10000n - BigInt(movement))) / 10000n;
@@ -583,7 +683,10 @@ export function Workspace({
       location.assign("/receipt/" + r.hash);
     });
   }
-  const trusted = account?.funded && account.tokens.every((t) => t.trusted),
+  const currentAccount = account?.owner === owner ? account : undefined,
+    trusted =
+      currentAccount?.funded &&
+      currentAccount.tokens.every((t) => t.trusted),
     ready = !!identity && trusted && (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
   return (
@@ -638,7 +741,7 @@ export function Workspace({
           <span className="balance-label">{t("workspace.shares")}</span>
           <strong className="share-balance">
             {account?.sharesRaw !== undefined
-              ? formatAmount(account.sharesRaw, bundle.shareDecimals)
+              ? formatAmount(account.sharesRaw, bundle.shareDecimals) + " " + t("app.shares_unit")
               : t(owner ? "common.loading_balance" : "workspace.load")}
           </strong>
           {account && <small>{t("balance.observed", { ledger: account.ledger })}</small>}
@@ -657,7 +760,7 @@ export function Workspace({
                   <b>{token.symbol}</b>
                   <span>
                     {value
-                      ? formatAmount(value.balanceRaw, token.decimals)
+                      ? formatAmount(value.balanceRaw, token.decimals) + " " + token.symbol
                       : t("common.unknown")}
                   </span>
                 </div>
@@ -667,7 +770,7 @@ export function Workspace({
               <div>
                 <span className="native-mark" aria-hidden="true" />
                 <b>{t("wallet.native")}</b>
-                <span>{formatAmount(account.nativeBalanceRaw, 7)}</span>
+                <span>{formatAmount(account.nativeBalanceRaw, 7)} {t("wallet.native")}</span>
               </div>
             )}
           </div>
@@ -922,15 +1025,15 @@ export function Workspace({
                     <button
                       className="button secondary small"
                       disabled={busy || !account || account.funded}
-                      onClick={() =>
-                        void work(async () => {
-                          await api.fund(assertAccount());
-                          await refresh();
-                        })
-                      }
+                      onClick={() => void fundTestnetXlm()}
                     >
                       {t(account?.funded ? "setup.funded" : "setup.fund")}
                     </button>
+                    {fundCooldownSeconds !== undefined && !account?.funded && (
+                      <p className="fine-print" role="status">
+                        {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                      </p>
+                    )}
                     <button
                       className="button secondary small"
                       disabled={busy || !account?.funded || !!trusted}
@@ -1047,11 +1150,34 @@ export function Workspace({
                             decimals={bundle.shareDecimals}
                             unit={t("app.shares_unit")}
                             disabled={!ready || busy}
-                            balanceRaw={account?.sharesRaw}
-                            hint={t("action.available") + " " + (account?.sharesRaw ? formatAmount(account.sharesRaw, bundle.shareDecimals) : t("common.unknown"))}
-                            action={<button type="button" className="text-button" disabled={!ready || busy || account?.sharesRaw === "0"} onClick={() => {
-                              invalidate(); resetQuoteState(); setShares(formatAmount(account!.sharesRaw!, bundle.shareDecimals));
-                            }}>{t("action.max")}</button>}
+                            balanceRaw={currentAccount?.sharesRaw}
+                            hint={
+                              t("action.available") +
+                              " " +
+                              (currentAccount?.sharesRaw !== undefined
+                                ? formatAmount(
+                                    currentAccount.sharesRaw,
+                                    bundle.shareDecimals,
+                                  ) +
+                                  " " +
+                                  t("app.shares_unit")
+                                : t("common.unknown"))
+                            }
+                            action={
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={
+                                  !ready ||
+                                  busy ||
+                                  balanceLoading ||
+                                  currentAccount?.sharesRaw === "0"
+                                }
+                                onClick={() => void useAvailableShares()}
+                              >
+                                {t("action.max")}
+                              </button>
+                            }
                           />
                           <div
                             className="withdrawal-presets"
@@ -1065,15 +1191,20 @@ export function Workspace({
                                 disabled={
                                   !ready ||
                                   busy ||
-                                  !account?.sharesRaw ||
-                                  account.sharesRaw === "0"
+                                  balanceLoading ||
+                                  !currentAccount?.sharesRaw ||
+                                  currentAccount.sharesRaw === "0"
                                 }
                                 onClick={() => {
+                                  if (percent === 100) {
+                                    void useAvailableShares();
+                                    return;
+                                  }
                                   invalidate();
                                   resetQuoteState();
                                   setShares(
                                     sharePreset(
-                                      account!.sharesRaw!,
+                                      currentAccount!.sharesRaw!,
                                       percent,
                                       bundle.shareDecimals,
                                     ),
@@ -1175,9 +1306,6 @@ export function Workspace({
                           <div className="quote-heading">
                             <ShieldCheck {...icon} />
                             <h3>{t("exit.route")}</h3>
-                            <span>
-                              {t("exit.quote_time", { ledger: quote.ledger })}
-                            </span>
                           </div>
                           <RedemptionOutput bundle={bundle} />
                           <WithdrawalQuoteUnits
@@ -1250,6 +1378,15 @@ export function Workspace({
                             maximumRaw={quote.receiveRaw} disabled={busy || sizeMode === "target"}
                             hint={t("exit.minimum_note")}
                           />
+                          {minimumUnreachable && (
+                            <p
+                              className="quote-freshness minimum-unreachable"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {t("exit.minimum_unreachable")}
+                            </p>
+                          )}
                           <WatchButton
                             owner={owner!}
                             bundle={bundle}
@@ -1267,6 +1404,20 @@ export function Workspace({
                             movementBps={Number(movement)}
                             kind="exit"
                           />
+                          <p
+                            className="quote-freshness"
+                            data-fresh={quoteFresh}
+                            role="status"
+                            aria-live="polite"
+                          >
+                            {t(
+                              quoteFresh ? "exit.quote_age" : "exit.quote_stale",
+                              {
+                                age: quoteAge,
+                                ledger: quote.ledger,
+                              },
+                            )}
+                          </p>
                         </div>
                       )}
                       <div className="action-buttons withdrawal-navigation">
@@ -1334,12 +1485,7 @@ export function Workspace({
                       <button
                         className="button secondary small"
                         disabled={busy || !account || account.funded}
-                        onClick={() =>
-                          void work(async () => {
-                            await api.fund(assertAccount());
-                            await refresh();
-                          })
-                        }
+                        onClick={() => void fundTestnetXlm()}
                       >
                         {account?.funded ? (
                           <Check {...icon} />
@@ -1348,6 +1494,11 @@ export function Workspace({
                         )}{" "}
                         {t(account?.funded ? "setup.funded" : "setup.fund")}
                       </button>
+                      {fundCooldownSeconds !== undefined && !account?.funded && (
+                        <p className="fine-print" role="status">
+                          {t("error.retry_after", { seconds: fundCooldownSeconds })}
+                        </p>
+                      )}
                       <button
                         className="button secondary small"
                         disabled={busy || !account?.funded || !!trusted}
@@ -1387,3 +1538,6 @@ export function Workspace({
     </main>
   );
 }
+
+
+
