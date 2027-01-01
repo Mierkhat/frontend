@@ -37,13 +37,27 @@ import {
   icon,
   shorten,
 } from "../components/Shared.js";
-function records(): RecoveryRecord[] {
+function readActivityRecords(): {
+  items: RecoveryRecord[];
+  storageAvailable: boolean;
+} {
   try {
-    return readPendingRecords(localStorage);
+    return {
+      items: readPendingRecords(localStorage),
+      storageAvailable: true,
+    };
   } catch {
-    return [];
+    return {
+      items: [],
+      storageAvailable: false,
+    };
   }
 }
+
+export function isActivityStorageKey(key: string | null): boolean {
+  return key === null || /^mierkhat\.(pending|terminal)\./.test(key);
+}
+
 export type ReceiptVerificationKind =
   | "decoded"
   | "confirmed_no_metadata"
@@ -69,9 +83,94 @@ export function classifyReceiptVerification(
 function isTerminalObservation(observation: Observation | undefined): boolean {
   return observation?.state === "succeeded" || observation?.state === "failed";
 }
+export const RECEIPT_EXPORT_FORMAT = "mierkhat.receipt.v1";
+function exportReceipt(receipt: NonNullable<Observation["receipt"]>) {
+  const copy: Record<string, unknown> = {};
+  for (const key of [
+    "intentId",
+    "intentHash",
+    "profileHash",
+    "owner",
+    "sharesSpent",
+    "received",
+    "withdrawn",
+    "swappedOut",
+    "ledger",
+    "timestamp",
+  ] as const) {
+    const value = receipt[key];
+    if (value !== undefined) copy[key] = Array.isArray(value) ? [...value] : value;
+  }
+  if (receipt.migration) {
+    const migration: Record<string, unknown> = {};
+    for (const key of [
+      "destination",
+      "destinationShares",
+      "deposited",
+      "converted",
+      "refundAssets",
+      "refunds",
+    ] as const) {
+      const value = receipt.migration[key];
+      if (value !== undefined)
+        migration[key] = Array.isArray(value) ? [...value] : value;
+    }
+    copy.migration = migration;
+  }
+  return copy;
+}
+function exportObservation(observation: Observation) {
+  const copy: Record<string, unknown> = {};
+  for (const key of [
+    "state",
+    "hash",
+    "ledger",
+    "actualFee",
+    "provider",
+    "observedAt",
+    "rawStatus",
+  ] as const) {
+    const value = observation[key];
+    if (value !== undefined) copy[key] = value;
+  }
+  if (observation.receipt) copy.receipt = exportReceipt(observation.receipt);
+  return copy;
+}
+export function receiptExport(
+  hash: string,
+  bundle: DeploymentBundle,
+  observation: Observation,
+) {
+  return {
+    format: RECEIPT_EXPORT_FORMAT,
+    network: bundle.networkPassphrase,
+    guard: bundle.guard,
+    profileHash: bundle.profileHash,
+    transaction: hash,
+    observation: exportObservation(observation),
+  };
+}
+
+export function normalizeActivityHash(value: string): string | undefined {
+  const normalized = value.trim().toLowerCase();
+  return hashSchema.safeParse(normalized).success ? normalized : undefined;
+}
+
+export function activityEmptyState(
+  itemCount: number,
+  filteredCount: number,
+  filter: string,
+  kindFilter: string,
+): "none" | "filtered" | undefined {
+  if (!itemCount) return "none";
+  if (!filteredCount && (filter !== "all" || kindFilter !== "all")) {
+    return "filtered";
+  }
+  return undefined;
+}
 
 export function Activity() {
-  const [items, setItems] = useState(records),
+  const [history, setHistory] = useState(readActivityRecords),
     [filter, setFilter] = useState("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [hash, setHash] = useState(""),
@@ -80,9 +179,18 @@ export function Activity() {
       hash: string;
       ok: boolean;
     }>();
+  const items = history.items;
   useEffect(() => {
-    const timer = setInterval(() => setItems(records()), 3000);
-    return () => clearInterval(timer);
+    const refresh = () => setHistory(readActivityRecords());
+    const timer = setInterval(refresh, 3000);
+    const onStorage = (event: StorageEvent) => {
+      if (isActivityStorageKey(event.key)) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function copyHash(targetHash: string) {
     try {
@@ -100,6 +208,7 @@ export function Activity() {
       (filter === "all" || (filter === "pending" ? !r.terminal : !!r.terminal)) &&
       (kindFilter === "all" || (r.kind ?? "unknown") === kindFilter),
   );
+  const emptyState = activityEmptyState(items.length, filtered.length, filter, kindFilter);
   return (
     <main id="main" className="wrap standard-page">
       <PageHeading title={t("activity.heading")} intro={t("activity.scope")} />
@@ -107,8 +216,8 @@ export function Activity() {
         className="hash-search"
         onSubmit={(e) => {
           e.preventDefault();
-          const h = hash.trim().toLowerCase();
-          if (!hashSchema.safeParse(h).success) {
+          const h = normalizeActivityHash(hash);
+          if (!h) {
             setInvalid(true);
             return;
           }
@@ -132,7 +241,6 @@ export function Activity() {
             aria-label={t("activity.hash_label")}
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? "lookup-error" : undefined}
-            maxLength={64}
           />
           <button className="button" type="submit">
             {t("activity.track")}
@@ -185,7 +293,13 @@ export function Activity() {
         </p>
       )}
       <div className="activity-list">
-        {filtered.length ? (
+        {!history.storageAvailable ? (
+          <div className="empty-state activity-storage-unavailable">
+            <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
+            <h3>{t("activity.storage_unavailable")}</h3>
+            <p>{t("activity.storage_unavailable_note")}</p>
+          </div>
+        ) : filtered.length ? (
           filtered.map((r) => (
             <div key={r.hash} className="activity-row">
               <a href={"/receipt/" + r.hash} className="activity-link">
@@ -241,12 +355,32 @@ export function Activity() {
           ))
         ) : (
           <div className="empty-state">
-            <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
-            <h3>{t("activity.empty")}</h3>
-            <a className="text-link" href="/app">
-              {t("home.open")}
-              <ArrowUpRight {...icon} />
-            </a>
+            {emptyState === "filtered" ? (
+              <>
+                <Search size={32} strokeWidth={1.2} aria-hidden="true" />
+                <h3>{t("activity.filtered_empty")}</h3>
+                <p>{t("activity.filtered_empty_note")}</p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    setFilter("all");
+                    setKindFilter("all");
+                  }}
+                >
+                  {t("activity.clear_filters")}
+                </button>
+              </>
+            ) : (
+              <>
+                <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
+                <h3>{t("activity.empty")}</h3>
+                <a className="text-link" href="/app">
+                  {t("home.open")}
+                  <ArrowUpRight {...icon} />
+                </a>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -314,7 +448,7 @@ export function ReceiptPage({
   const valid = hashSchema.safeParse(hash).success;
   const [record] = useState<RecoveryRecord>(
     () =>
-      records().find((r) => r.hash === hash) ?? {
+      readActivityRecords().items.find((r) => r.hash === hash) ?? {
         environment: "testnet",
         epoch: initialBundle.epoch,
         hash,
@@ -425,6 +559,15 @@ export function ReceiptPage({
       observation?.receipt?.profileHash === bundle.profileHash
         ? observation.receipt
         : undefined,
+    confirmed = success || failed,
+    publicLedger =
+      confirmed
+        ? receipt?.ledger ?? observation?.ledger
+        : undefined,
+    publicTimestamp =
+      confirmed && receipt?.timestamp
+        ? new Date(Number(receipt.timestamp) * 1000)
+        : undefined,
     verification = classifyReceiptVerification(observation, Boolean(receipt)),
     verificationCopyKey: CopyKey =
       verification === "decoded"
@@ -434,13 +577,8 @@ export function ReceiptPage({
           : "receipt.verification_unconfirmed",
     token = bundle.tokens.find((t) => t.address === bundle.profile.settlement)!;
   function download() {
-    const data = {
-      network: bundle.networkPassphrase,
-      guard: bundle.guard,
-      profileHash: bundle.profileHash,
-      transaction: hash,
-      observation,
-    };
+    if (!observation) return;
+    const data = receiptExport(hash, bundle, observation);
     const u = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
       ),
@@ -554,12 +692,21 @@ export function ReceiptPage({
             <dt>{t("receipt.verification_label")}</dt>
             <dd data-verification={verification}>{t(verificationCopyKey)}</dd>
           </div>
-          {observation?.ledger && (
+          {publicLedger !== undefined && (
             <div>
-              <dt>{t("receipt.ledger")}</dt>
-              <dd>{observation.ledger}</dd>
+              <dt>{t("receipt.public_ledger")}</dt>
+              <dd data-public-ledger={publicLedger}>{publicLedger}</dd>
             </div>
           )}
+          {publicTimestamp &&
+            Number.isFinite(publicTimestamp.getTime()) && (
+              <div>
+                <dt>{t("receipt.public_timestamp")}</dt>
+                <dd data-public-timestamp={receipt?.timestamp}>
+                  {publicTimestamp.toLocaleString()}
+                </dd>
+              </div>
+            )}
           {observation?.actualFee && (
             <div>
               <dt>{t("fee.actual")}</dt>
@@ -651,7 +798,7 @@ export function ReceiptPage({
             {t("receipt.original")}
             <ExternalLink {...icon} />
           </a>
-          {observation && (success || failed) && (
+          {observation && (
             <button className="text-button" onClick={download}>
               <Download {...icon} />
               {t("receipt.download")}

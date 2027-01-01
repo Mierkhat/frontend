@@ -19,11 +19,12 @@ import {
   type MigrationQuote,
 } from "@mierkhat/sdk";
 import pinned from "./deployments.json" with { type: "json" };
+import { isDistinctMigrationRoute } from "./migration-review.js";
 export const knownDeployments: DeploymentBundle[] = pinned.map((b) =>
   bundleSchema.parse(b),
 );
 export const migrationBundles = knownDeployments.filter(
-  (b) => b.enabled && !!b.migration,
+  (b) => b.enabled && isDistinctMigrationRoute(b),
 );
 export const bundles = knownDeployments.filter(
   (b) => b.enabled && !b.migration,
@@ -52,8 +53,8 @@ function parseRetryAfter(value: string | null): number | undefined {
   const seconds = Math.ceil((timestamp - Date.now()) / 1000);
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
-function combineSignals(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(45000);
+function combineSignals(signal?: AbortSignal, timeoutMs = 45000): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
   if (!signal) return timeout;
   const any = (
     AbortSignal as unknown as {
@@ -88,13 +89,16 @@ export async function request<T>(
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
+  timeoutOrSignal: number | AbortSignal = 45000,
   signal?: AbortSignal,
 ): Promise<T> {
   const r = await fetch("/v1" + path, {
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json", ...headers },
     body: body ? JSON.stringify(body) : undefined,
-    signal: combineSignals(signal),
+    signal: typeof timeoutOrSignal === "number"
+      ? combineSignals(signal, timeoutOrSignal)
+      : combineSignals(timeoutOrSignal),
   });
   if (!r.ok) {
     let code: string | undefined;
@@ -174,7 +178,7 @@ export const api = {
       signal,
     ),
   network: (signal?: AbortSignal) =>
-    request<NetworkState>("/network", undefined, undefined, signal),
+    request<NetworkState>("/network", undefined, undefined, 12000, signal),
   account: (owner: string, epoch?: string, signal?: AbortSignal) =>
     request<AccountState>(
       "/accounts/" +
@@ -252,6 +256,7 @@ export const api = {
       knownDeployments.filter((b) => b.environment === environment),
       hash,
     );
+    signal?.throwIfAborted();
     return {
       ...fallback,
       provider: fallback.provider ?? reader.serverURL.toString().replace(/\/$/, ""),
