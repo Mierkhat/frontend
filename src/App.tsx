@@ -28,7 +28,7 @@ import {
 import { MigrationReviewPanel } from "./components/MigrationReview.js";
 import { ReviewPanel } from "./components/Review.js";
 import { isCurrentMigrationReview } from "./migration-review.js";
-import { Home } from "./pages/Home.js";
+import { Home, type NetworkStatus } from "./pages/Home.js";
 import { type WalletIdentity } from "./pages/Workspace.js";
 import {
   ChunkLoadContext,
@@ -54,6 +54,7 @@ export { ThemeMenu } from "./components/Shared.js";
 const bundle = bundles.find((b) => b.environment === "testnet");
 export function App() {
   const [network, setNetwork] = useState<NetworkState>(),
+    [networkStatus, setNetworkStatus] = useState<NetworkStatus>("checking"),
     [networkError, setNetworkError] = useState<unknown>(),
     [offline, setOffline] = useState(() => navigator.onLine === false),
     [identity, setIdentity] = useState<WalletIdentity>(),
@@ -65,7 +66,8 @@ export function App() {
   const reportChunkFailure = useCallback(() => setChunkFailed(true), []);
   const walletOpener = useRef<HTMLElement | null>(null);
   const networkGeneration = useRef(0),
-    networkRequest = useRef<Promise<void> | undefined>(undefined);
+    networkRequest = useRef<Promise<void> | undefined>(undefined),
+    networkSnapshot = useRef<NetworkState | undefined>(undefined);
   const connectionGeneration = useRef(0),
     connectionRequest = useRef<Promise<WalletIdentity> | undefined>(undefined);
   const path = location.pathname;
@@ -75,19 +77,36 @@ export function App() {
       document.getElementById("conditions")?.scrollIntoView({ block: "start" });
   }, [path]);
   const refresh = useCallback((force = false) => {
+    if (document.visibilityState === "hidden" || !navigator.onLine) {
+      setNetworkStatus("paused");
+      return Promise.resolve();
+    }
     if (networkRequest.current && !force) return networkRequest.current;
     if (force) networkGeneration.current++;
     const generation = networkGeneration.current;
+    setNetworkStatus("checking");
     const request = (async () => {
       try {
         const next = await api.network();
         if (generation !== networkGeneration.current) return;
+        networkSnapshot.current = next;
         setNetwork(next);
         setNetworkError(undefined);
+        setNetworkStatus(
+          document.visibilityState === "hidden" || !navigator.onLine
+            ? "paused"
+            : "fresh",
+        );
       } catch (e) {
         if (generation !== networkGeneration.current) return;
         setNetworkError(e);
-        setNetwork(undefined);
+        setNetworkStatus(
+          document.visibilityState === "hidden" || !navigator.onLine
+            ? "paused"
+            : networkSnapshot.current
+              ? "stale"
+              : "failed",
+        );
       }
     })();
     networkRequest.current = request;
@@ -97,7 +116,10 @@ export function App() {
     return request;
   }, []);
   useEffect(() => {
-    const handleOffline = () => setOffline(true);
+    const handleOffline = () => {
+      setOffline(true);
+      setNetworkStatus("paused");
+    };
     const handleOnline = () => {
       setOffline(false);
       if (path === "/") void refresh(true);
@@ -113,8 +135,17 @@ export function App() {
     if (path !== "/") return;
     void refresh();
     const timer = setInterval(() => void refresh(), 15000);
+    const updateNetworkCheck = () => {
+      if (document.visibilityState === "hidden" || !navigator.onLine) {
+        setNetworkStatus("paused");
+        return;
+      }
+      void refresh();
+    };
+    document.addEventListener("visibilitychange", updateNetworkCheck);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateNetworkCheck);
       networkGeneration.current++;
       networkRequest.current = undefined;
     };
@@ -315,6 +346,7 @@ export function App() {
       <Home
         bundle={bundle}
         network={network}
+        networkStatus={networkStatus}
         error={networkError}
         refresh={() => void refresh()}
       />

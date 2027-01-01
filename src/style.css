@@ -724,6 +724,16 @@ svg {
 .live-ledger .status-dot {
   background: #eb4134;
 }
+.live-ledger .status-dot.fresh {
+  background: #2f8f55;
+}
+.live-ledger .status-dot.checking,
+.live-ledger .status-dot.paused {
+  background: #8a8177;
+}
+.network-status-label {
+  font-size: 0.68rem;
+}
 .conditions {
   padding-top: 115px;
   padding-bottom: 110px;
@@ -1191,6 +1201,19 @@ svg {
   font-weight: 500;
   flex-shrink: 0;
 }
+.amount-field-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.amount-field-unit small {
+  margin: 0;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 .amount-field small {
   display: block;
   color: var(--muted);
@@ -1360,10 +1383,13 @@ svg {
   color: #000000;
   border-color: #000000;
 }
-.review-amounts span {
+.review-amounts dt {
   display: block;
   font-size: 0.72rem;
   margin-bottom: 13px;
+}
+.review-amounts dd {
+  margin: 0;
 }
 .review-amounts strong {
   font-size: 1.9rem;
@@ -2552,7 +2578,7 @@ svg {
   .review-amounts strong {
     font-size: 1.9rem;
   }
-  .review-amounts span {
+  .review-amounts dt {
     font-size: 0.69rem;
     margin-bottom: 9px;
   }
