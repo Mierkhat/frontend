@@ -14,13 +14,28 @@ import {
 } from "@mierkhat/sdk";
 import { t, type CopyKey } from "../copy.js";
 import { icon, TestnetScope } from "../components/Shared.js";
+export type NetworkStatus =
+  | "checking"
+  | "fresh"
+  | "paused"
+  | "stale"
+  | "failed";
+const networkStatusCopy = {
+  checking: "home.network_checking",
+  fresh: "home.network_fresh",
+  paused: "home.network_paused",
+  stale: "home.network_stale",
+  failed: "home.network_failed",
+} satisfies Record<NetworkStatus, CopyKey>;
 export function Home({
   network,
+  networkStatus,
   bundle,
   error,
   refresh,
 }: {
   network?: NetworkState;
+  networkStatus: NetworkStatus;
   bundle: DeploymentBundle;
   error: unknown;
   refresh: () => void;
@@ -169,8 +184,11 @@ export function Home({
               <ArrowUpRight {...icon} />
             </a>
             <div className="live-ledger">
-              <span className="status-dot live" />
+              <span className={`status-dot ${networkStatus}`} />
               <span>{t("home.ledger")}</span>
+              <span className="network-status-label" role="status">
+                {t(networkStatusCopy[networkStatus])}
+              </span>
               <strong>
                 {network?.ledger ??
                   t(error ? "common.unavailable" : "common.loading")}
