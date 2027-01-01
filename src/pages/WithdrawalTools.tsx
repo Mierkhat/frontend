@@ -233,11 +233,10 @@ export function Alerts() {
   const notified = useRef(new Set<string>()), mounted = useRef(true),
     generation = useRef(0), readFlight = useRef(false), queuedRefresh = useRef(false), actionFlight = useRef(new Set<string>()), rowRefreshFlight = useRef(new Set<string>());
   async function refresh() {
-    if (readFlight.current || actionFlight.current.size) {
+    if (readFlight.current || actionFlight.current.size || rowRefreshFlight.current.size) {
       queuedRefresh.current = true;
       return;
     }
-    if (readFlight.current || actionFlight.current.size || rowRefreshFlight.current.size) return;
     readFlight.current = true;
     const state = browserNotificationState();
     if (mounted.current) {
@@ -293,6 +292,10 @@ export function Alerts() {
     } finally {
       rowRefreshFlight.current.delete(access.id);
       if (mounted.current) setRowRefreshes(new Set(rowRefreshFlight.current));
+      if (mounted.current && queuedRefresh.current && !rowRefreshFlight.current.size) {
+        queuedRefresh.current = false;
+        void refresh();
+      }
     }
   }
   useEffect(() => {
@@ -303,7 +306,9 @@ export function Alerts() {
     };
     window.addEventListener("storage", onStorage);
     return () => {
-      mounted.current = false; generation.current++; clearInterval(timer);
+      mounted.current = false;
+      generation.current++;
+      clearInterval(timer);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
