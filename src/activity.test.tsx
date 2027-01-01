@@ -94,8 +94,9 @@ describe("Activity storage changes from other tabs (#93)", () => {
     });
 
     expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
-    expect(host.textContent).toContain(t("activity.pending_state"));
-    expect(host.textContent).not.toContain(t("activity.succeeded_state"));
+    const row = host.querySelector(".activity-row")!;
+    expect(row.textContent).toContain(t("activity.pending_state"));
+    expect(row.textContent).not.toContain(t("activity.succeeded_state"));
     expect(isActivityStorageKey("mierkhat.theme")).toBe(false);
     expect(isActivityStorageKey("mierkhat.pending.testnet." + PUBLIC_HASH)).toBe(
       true,
@@ -136,7 +137,7 @@ describe("Activity storage changes from other tabs (#93)", () => {
     });
 
     expect(host.querySelectorAll(".activity-row")).toHaveLength(1);
-    expect(host.textContent).toContain(t("activity.succeeded_state"));
+    expect(host.querySelector(".activity-row")?.textContent).toContain(t("activity.succeeded_state"));
 
     localStorage.clear();
     await act(async () => {
@@ -266,11 +267,9 @@ describe("Activity transaction hash lookup (#91)", () => {
   });
 
   it("distinguishes blocked recovery storage from an empty history", async () => {
-    const getItem = vi
-      .spyOn(Storage.prototype, "getItem")
-      .mockImplementation(() => {
-        throw new Error("Storage blocked");
-      });
+    const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new Error("Storage blocked");
+    });
 
     await act(async () => {
       root.render(createElement(Activity));
@@ -281,7 +280,7 @@ describe("Activity transaction hash lookup (#91)", () => {
     expect(host.textContent).toContain(t("activity.storage_unavailable_note"));
     expect(host.querySelector("#lookup-hash")).toBeTruthy();
 
-    getItem.mockRestore();
+    storage.mockRestore();
   });
 });
 
