@@ -93,7 +93,7 @@ export function WatchButton({
           let access: WatchAccess[];
           try { access = readWatchAccess(); storeAccess(access); }
           catch { throw new MierkhatError("WatchStorage", "watch.storage"); }
-          const watches = await Promise.all(access.map(readWatch));
+          const watches = await Promise.all(access.map((entry) => readWatch(entry)));
           if (watches.some(
             ({ watch }) =>
               watch.owner === owner &&
