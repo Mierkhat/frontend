@@ -724,6 +724,16 @@ svg {
 .live-ledger .status-dot {
   background: #eb4134;
 }
+.live-ledger .status-dot.fresh {
+  background: #2f8f55;
+}
+.live-ledger .status-dot.checking,
+.live-ledger .status-dot.paused {
+  background: #8a8177;
+}
+.network-status-label {
+  font-size: 0.68rem;
+}
 .conditions {
   padding-top: 115px;
   padding-bottom: 110px;

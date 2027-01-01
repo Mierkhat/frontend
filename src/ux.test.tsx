@@ -136,6 +136,7 @@ it("keeps the home route headline and navigation available", async () => {
     root.render(
       createElement(Home, {
         bundle: bundles[0]!,
+        networkStatus: "checking",
         error: undefined,
         refresh: () => {},
       }),
