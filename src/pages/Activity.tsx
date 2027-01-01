@@ -53,6 +53,11 @@ function readActivityRecords(): {
     };
   }
 }
+
+export function isActivityStorageKey(key: string | null): boolean {
+  return key === null || /^mierkhat\.(pending|terminal)\./.test(key);
+}
+
 export type ReceiptVerificationKind =
   | "decoded"
   | "confirmed_no_metadata"
@@ -96,8 +101,16 @@ export function Activity() {
     }>();
   const items = history.items;
   useEffect(() => {
-    const timer = setInterval(() => setHistory(readActivityRecords()), 3000);
-    return () => clearInterval(timer);
+    const refresh = () => setHistory(readActivityRecords());
+    const timer = setInterval(refresh, 3000);
+    const onStorage = (event: StorageEvent) => {
+      if (isActivityStorageKey(event.key)) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   async function copyHash(targetHash: string) {
     try {
