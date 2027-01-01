@@ -89,6 +89,19 @@ export function normalizeActivityHash(value: string): string | undefined {
   return hashSchema.safeParse(normalized).success ? normalized : undefined;
 }
 
+export function activityEmptyState(
+  itemCount: number,
+  filteredCount: number,
+  filter: string,
+  kindFilter: string,
+): "none" | "filtered" | undefined {
+  if (!itemCount) return "none";
+  if (!filteredCount && (filter !== "all" || kindFilter !== "all")) {
+    return "filtered";
+  }
+  return undefined;
+}
+
 export function Activity() {
   const [history, setHistory] = useState(readActivityRecords),
     [filter, setFilter] = useState("all"),
@@ -128,6 +141,7 @@ export function Activity() {
       (filter === "all" || (filter === "pending" ? !r.terminal : !!r.terminal)) &&
       (kindFilter === "all" || (r.kind ?? "unknown") === kindFilter),
   );
+  const emptyState = activityEmptyState(items.length, filtered.length, filter, kindFilter);
   return (
     <main id="main" className="wrap standard-page">
       <PageHeading title={t("activity.heading")} intro={t("activity.scope")} />
@@ -274,12 +288,32 @@ export function Activity() {
           ))
         ) : (
           <div className="empty-state">
-            <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
-            <h3>{t("activity.empty")}</h3>
-            <a className="text-link" href="/app">
-              {t("home.open")}
-              <ArrowUpRight {...icon} />
-            </a>
+            {emptyState === "filtered" ? (
+              <>
+                <Search size={32} strokeWidth={1.2} aria-hidden="true" />
+                <h3>{t("activity.filtered_empty")}</h3>
+                <p>{t("activity.filtered_empty_note")}</p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    setFilter("all");
+                    setKindFilter("all");
+                  }}
+                >
+                  {t("activity.clear_filters")}
+                </button>
+              </>
+            ) : (
+              <>
+                <Clock size={32} strokeWidth={1.2} aria-hidden="true" />
+                <h3>{t("activity.empty")}</h3>
+                <a className="text-link" href="/app">
+                  {t("home.open")}
+                  <ArrowUpRight {...icon} />
+                </a>
+              </>
+            )}
           </div>
         )}
       </div>
