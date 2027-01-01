@@ -102,22 +102,26 @@ export function ReviewPanel({
       </h2>
       <RedemptionOutput bundle={bundle} />
       <p className="muted">{t("review.intro")}</p>
-      <div className="review-amounts">
+      <dl className="review-amounts">
         <div>
-          <span>{t("success.spent")}</span>
-          <strong>
-            {formatAmount(review.draft.intent.shares, bundle.shareDecimals)}
-            <small>{t("app.shares_unit")}</small>
-          </strong>
+          <dt>{t("success.spent")}</dt>
+          <dd>
+            <strong>
+              {formatAmount(review.draft.intent.shares, bundle.shareDecimals)}
+              <small>{t("app.shares_unit")}</small>
+            </strong>
+          </dd>
         </div>
         <div className="minimum-result">
-          <span>{t("review.signed_minimum")}</span>
-          <strong>
-            {formatAmount(review.draft.intent.min_receive, token.decimals)}
-            <small>{token.symbol}</small>
-          </strong>
+          <dt>{t("review.signed_minimum")}</dt>
+          <dd>
+            <strong>
+              {formatAmount(review.draft.intent.min_receive, token.decimals)}
+              <small>{token.symbol}</small>
+            </strong>
+          </dd>
         </div>
-      </div>
+      </dl>
       <ReviewSummary
         quoteEstimateRaw={review.expectedReceiveRaw}
         signedMinimumRaw={review.draft.intent.min_receive}
@@ -206,9 +210,16 @@ export function ReviewPanel({
         value={review.draft.intent.recipient}
       />
       <details className="review-details">
-        <summary>{t("details.raw")}</summary>
+        <summary>{t("details.technical")}</summary>
+        <Identity
+          label={t("details.profile_hash")}
+          value={review.profileHash}
+        />
+        <Identity
+          label={t("details.intent_hash")}
+          value={review.intentHash}
+        />
         <Identity label={t("contracts.guard")} value={bundle.guard} link />
-        <Identity label={t("contracts.profile")} value={review.profileHash} />
         <Identity label={t("contracts.asset")} value={token.address} link />
       </details>
       <p className="fine-print">{t("review.failure_fee")}</p>
@@ -352,15 +363,20 @@ export function SetupPanel({
         </>
       ) : isDeposit ? (
         <>
-          <div className="review-amounts">
+          <dl className="review-amounts">
             <div>
-              <span>{t("deposit.expected_shares")}</span>
-              <strong>
-                {formatAmount(review.expectedSharesRaw, bundle.shareDecimals)}
-                <small>{t("app.shares_unit")}</small>
-              </strong>
+              <dt>{t("deposit.expected_shares")}</dt>
+              <dd>
+                <strong>
+                  {formatAmount(
+                    review.expectedSharesRaw,
+                    bundle.shareDecimals,
+                  )}
+                  <small>{t("app.shares_unit")}</small>
+                </strong>
+              </dd>
             </div>
-          </div>
+          </dl>
           {bundle.profile.assets.map((a, i) => {
             const asset = bundle.tokens.find((v) => v.address === a.asset)!;
             return (

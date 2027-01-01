@@ -19,11 +19,12 @@ import {
   type MigrationQuote,
 } from "@mierkhat/sdk";
 import pinned from "./deployments.json" with { type: "json" };
+import { isDistinctMigrationRoute } from "./migration-review.js";
 export const knownDeployments: DeploymentBundle[] = pinned.map((b) =>
   bundleSchema.parse(b),
 );
 export const migrationBundles = knownDeployments.filter(
-  (b) => b.enabled && !!b.migration,
+  (b) => b.enabled && isDistinctMigrationRoute(b),
 );
 export const bundles = knownDeployments.filter(
   (b) => b.enabled && !b.migration,
