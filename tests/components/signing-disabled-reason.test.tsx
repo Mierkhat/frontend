@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Review, SetupReview } from "@mierkhat/sdk";
 import { bundles } from "../../src/api.js";
 import { ReviewPanel, SetupPanel } from "../../src/components/Review.js";
+import { WithdrawalConfirmation } from "../../src/components/WithdrawalConfirmation.js";
 import { t } from "../../src/copy.js";
 
 const bundle = bundles[0]!;
@@ -30,6 +31,7 @@ afterEach(async () => {
 function makeReview(preparedTime: string): Review {
   return {
     envelopeDigest: "review-digest-1",
+    intentHash: "a".repeat(64),
     preparedTime,
     preparedLedger: 1234,
     expectedReceiveRaw: "10000000",
@@ -68,6 +70,32 @@ function makeSetupReview(preparedTime: string): SetupReview {
     },
   } as unknown as SetupReview;
 }
+
+it.each([
+  [false, false, 0, "review.confirm_to_sign"],
+  [false, true, 60, "review.stale"],
+  [true, true, 60, "withdrawal.wallet_waiting"],
+] as const)("explains the final withdrawal signing state: %s, %s, %s", async (signing, confirmed, age, key) => {
+  const onSign = vi.fn();
+  const review = makeReview(String(Math.floor(Date.now() / 1000) - age));
+  await act(() => root.render(createElement(WithdrawalConfirmation, {
+    review,
+    bundle,
+    confirmed,
+    signing,
+    onConfirm: vi.fn(),
+    onSign,
+    onPrevious: vi.fn(),
+    onRefresh: vi.fn(),
+  })));
+  const sign = host.querySelector<HTMLButtonElement>(".action-buttons button")!;
+  expect(sign.disabled).toBe(true);
+  const reason = document.getElementById(sign.getAttribute("aria-describedby")!)!;
+  expect(reason.textContent).toBe(t(key));
+  expect(reason.getAttribute("role")).toBe("status");
+  expect(review.draft.intent.min_receive).toBe("9500000");
+  expect(onSign).not.toHaveBeenCalled();
+});
 
 it("links the disabled sign button to a readable confirmation explanation in ReviewPanel", async () => {
   await act(() =>

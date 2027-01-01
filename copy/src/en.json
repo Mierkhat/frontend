@@ -364,6 +364,8 @@
   "receipt.return_deposit": "Return to deposit review",
   "receipt.deposit_return_note": "Fresh account data is required before returning to the deposit review. This trustline approval stays on its own receipt.",
   "review.confirm": "I understand the minimum I will receive and the maximum network fee.",
+  "review.confirm_to_sign": "Confirm that you reviewed the transaction details above to enable signing.",
+  "review.waiting_to_sign": "Waiting for wallet approval. Signing is temporarily disabled while the prompt is open.",
   "review.shared": "A withdrawal someone shared",
   "review.share": "Copy a link to this review",
   "review.age": "Prepared using ledger {ledger}",

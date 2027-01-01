@@ -85,9 +85,9 @@ export function ReviewPanel({
   const disabledReason = stale
     ? t("review.stale")
     : signing
-      ? "Waiting for wallet approval. Signing is temporarily disabled while the prompt is open."
+      ? t("review.waiting_to_sign")
       : !onNext && !confirmed
-        ? "Confirm that you reviewed the transaction details above to enable signing."
+        ? t("review.confirm_to_sign")
         : undefined;
   const token = bundle.tokens.find(
     (v) => v.address === bundle.profile.settlement,
@@ -333,9 +333,9 @@ export function SetupPanel({
     disabledReason = stale
       ? t("review.stale")
       : signing
-        ? "Waiting for wallet approval. Signing is temporarily disabled while the prompt is open."
+        ? t("review.waiting_to_sign")
         : !confirmed
-          ? "Confirm that you reviewed the transaction details above to enable signing."
+          ? t("review.confirm_to_sign")
           : undefined;
   return (
     <section className="review-panel">
