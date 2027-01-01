@@ -98,7 +98,7 @@
   "failure.authority": "The signed request doesn't match the transaction you reviewed. Prepare a new review before signing again.",
   "failure.generic": "Stellar confirmed that this transaction failed. Its recorded result is below; refresh the quote before trying another withdrawal.",
   "activity.heading": "Your transactions",
-  "activity.scope": "These are the transactions this browser has tracked with Mierkhat. This list isn't your wallet's complete history.",
+  "activity.scope": "Activity history is available only in this browser. This list contains transactions this browser has tracked and isn't your wallet's complete history.",
   "activity.empty": "No tracked transactions yet. There's no paperwork until you actually do something.",
   "activity.storage_unavailable": "Activity history isn't available in this browser.",
   "activity.storage_unavailable_note": "Recovery storage is blocked or unavailable. You can still look up any public transaction hash above.",
