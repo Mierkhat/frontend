@@ -149,6 +149,26 @@ describe("Activity storage changes from other tabs (#93)", () => {
   });
 });
 
+it("keeps active filters visible and clears them without changing unknown evidence", async () => {
+  seedPendingRecord({
+    environment: "testnet", epoch: bundles[0]!.epoch, hash: PUBLIC_HASH,
+    intentHash: "", kind: "exit", createdAt: "2026-01-01T00:00:00.000Z",
+  }, { hash: PUBLIC_HASH, state: "unknown", observedAt: "2026-01-01T00:00:01.000Z" });
+  await act(() => root.render(createElement(Activity)));
+  const filters = host.querySelectorAll<HTMLSelectElement>(".activity-controls select");
+  await act(() => {
+    filters[0]!.value = "terminal";
+    filters[1]!.value = "migration";
+    filters.forEach(filter => filter.dispatchEvent(new Event("change", { bubbles: true })));
+  });
+  expect(Array.from(filters, filter => filter.value)).toEqual(["terminal", "migration"]);
+  expect(host.textContent).toContain(t("activity.filtered_empty"));
+  expect(host.textContent).not.toContain(t("activity.empty"));
+  await act(() => host.querySelector<HTMLButtonElement>(".empty-state button")!.click());
+  expect(Array.from(filters, filter => filter.value)).toEqual(["all", "all"]);
+  expect(host.querySelector(".activity-row")?.textContent).toContain(t("activity.unknown_state"));
+});
+
 describe("Activity full hash copy action (#92)", () => {
   it("keeps the shortened visible hash, copies the full hash without navigating, and keeps unknown results unconfirmed", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
