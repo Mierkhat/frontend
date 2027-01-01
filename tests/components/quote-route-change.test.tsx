@@ -20,7 +20,7 @@ vi.mock("../../src/api.js", async (importOriginal) => {
 });
 
 const routeA = bundles[0]!;
-const routeB = bundles[1] ?? bundles[0]!;
+const routeB = bundles[1]!;
 const owner = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 let host: HTMLDivElement;
@@ -135,7 +135,8 @@ it("ignores a delayed quote from the previous route without populating the new r
   expect(api.quote).toHaveBeenCalledTimes(1);
 
   // Switch route (PositionsWorkspace keys Workspace by bundle.epoch).
-  await renderRoute(routeB, routeB.epoch + "-switched");
+  expect(routeB.epoch).not.toBe(routeA.epoch);
+  await renderRoute(routeB, routeB.epoch);
   await advanceToExitEditor();
   const newSharesInput = host.querySelector<HTMLInputElement>(
     'input[inputmode="decimal"]',
