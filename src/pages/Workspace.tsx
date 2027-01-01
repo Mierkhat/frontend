@@ -60,9 +60,19 @@ import { WatchButton } from "../components/Watches.js";
 import { RedemptionOutput } from "../components/RedemptionOutput.js";
 import { WithdrawalProgress } from "../components/WithdrawalProgress.js";
 import { WithdrawalConfirmation } from "../components/WithdrawalConfirmation.js";
+import { SettlementBreakdown } from "../components/SettlementBreakdown.js";
+import { WithdrawalQuoteUnits } from "../components/WithdrawalQuoteUnits.js";
 import { minimumAfterQuote, sharePreset, remainingPosition } from "../withdrawal.js";
 import { hasUnsavedUnsignedWithdrawal } from "../draftGuard.js";
 import { useDraftGuard } from "../useDraftGuard.js";
+const EXIT_QUOTE_FRESHNESS_MS = 20_000;
+function isExitQuoteFresh(timestamp: string, now: number) {
+  const quotedAt = Number(timestamp) * 1000;
+  return (
+    Number.isFinite(quotedAt) &&
+    now - quotedAt <= EXIT_QUOTE_FRESHNESS_MS
+  );
+}
 export interface WalletIdentity {
   address: string;
   networkPassphrase: string;
@@ -124,6 +134,7 @@ export function Workspace({
     [minimumEdited, setMinimumEdited] = useState(false),
     [movement, setMovement] = useState("50"),
     [quote, setQuote] = useState<ExitQuote>(),
+    [quoteClock, setQuoteClock] = useState(Date.now()),
     [review, setReview] = useState<Review>(),
     [setup, setSetup] = useState<SetupReview>(),
     [busy, setBusy] = useState(false),
@@ -143,7 +154,15 @@ export function Workspace({
     [balanceLoading, setBalanceLoading] = useState(false),
     [balanceError, setBalanceError] = useState<unknown>();
   const balanceGeneration = useRef(0),
-    balanceRequest = useRef<Promise<AccountState> | undefined>(undefined);
+    balanceRequest = useRef<
+      | {
+          owner: string;
+          epoch: string;
+          requestId: symbol;
+          promise: Promise<AccountState | undefined>;
+        }
+      | undefined
+    >(undefined);
   const busyRef = useRef(false),
     workId = useRef(0);
   const watched = useRef<{ sharesRaw: string; minimumRaw: string } | undefined>(
@@ -177,37 +196,65 @@ export function Workspace({
     previousIdentity = useRef(identityKey),
     settlement = bundle.tokens.find(
       (t) => t.address === bundle.profile.settlement,
-    )!;
+    )!,
+    minimumRaw = validateAmount(minimum, settlement.decimals).raw,
+    minimumUnreachable =
+      !!quote &&
+      minimumRaw !== undefined &&
+      BigInt(minimumRaw) > BigInt(quote.receiveRaw),
+    quoteFresh = !!quote && isExitQuoteFresh(quote.timestamp, quoteClock),
+    quoteAge = quote
+      ? Number.isFinite(Number(quote.timestamp))
+        ? `${Math.max(
+            0,
+            Math.floor(quoteClock / 1000 - Number(quote.timestamp)),
+          )}s`
+        : t("common.unknown")
+      : "";
+  const balanceContext = useRef({ owner, epoch: bundle.epoch });
+  balanceContext.current = { owner, epoch: bundle.epoch };
+  useEffect(() => {
+    if (!quote) return;
+    const updateClock = () => setQuoteClock(Date.now());
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, [quote]);
   const refresh = useCallback(async () => {
-    if (
-      !owner ||
-      networkPassphrase !== bundle.networkPassphrase ||
-      balanceRequest.current
-    )
-      return;
+    if (!owner || wrongNetwork) return undefined;
+    const pending = balanceRequest.current;
+    if (pending?.owner === owner && pending.epoch === bundle.epoch)
+      return pending.promise;
     const g = balanceGeneration.current;
-    const request = api.account(owner, bundle.epoch);
-    balanceRequest.current = request;
     setBalanceLoading(true);
-    try {
-      const result = await request;
-      if (g !== balanceGeneration.current) return;
-      setAccount(result);
-      setBalanceError(undefined);
-      onAccountChange?.(result, bundle);
-    } catch (e) {
-      if (g === balanceGeneration.current) setBalanceError(e);
-    } finally {
-      if (balanceRequest.current === request) balanceRequest.current = undefined;
-      if (g === balanceGeneration.current) setBalanceLoading(false);
-    }
-  }, [
-    owner,
-    networkPassphrase,
-    bundle.epoch,
-    bundle.networkPassphrase,
-    onAccountChange,
-  ]);
+    const requestId = Symbol(),
+      request = Promise.resolve().then(async () => {
+        try {
+          const result = await api.account(owner, bundle.epoch);
+          if (g !== balanceGeneration.current) return undefined;
+          if (result.owner !== owner)
+            throw new MierkhatError("AccountOwner", "service.unavailable");
+          setAccount(result);
+          setBalanceError(undefined);
+          onAccountChange?.(result, bundle);
+          return result;
+        } catch (e) {
+          if (g === balanceGeneration.current) setBalanceError(e);
+          return undefined;
+        } finally {
+          if (balanceRequest.current?.requestId === requestId)
+            balanceRequest.current = undefined;
+          if (g === balanceGeneration.current) setBalanceLoading(false);
+        }
+      });
+    balanceRequest.current = {
+      owner,
+      epoch: bundle.epoch,
+      requestId,
+      promise: request,
+    };
+    return request;
+  }, [owner, wrongNetwork, bundle.epoch, onAccountChange]);
   useEffect(() => {
     setAccount(
       !wrongNetwork && initialAccount?.owner === owner
@@ -231,6 +278,9 @@ export function Workspace({
   useEffect(() => {
     if (previousIdentity.current === identityKey) return;
     previousIdentity.current = identityKey;
+    workId.current++;
+    busyRef.current = false;
+    setBusy(false);
     invalidate();
   }, [identityKey]);
   useEffect(() => {
@@ -290,10 +340,7 @@ export function Workspace({
   }, [owner, bundle.epoch]);
   function invalidate() {
     generation.current++;
-    workId.current++;
     controller.current.invalidate();
-    busyRef.current = false;
-    setBusy(false);
     setReview(undefined);
     setSetup(undefined);
     setConfirmed(false);
@@ -304,6 +351,27 @@ export function Workspace({
     setQuote(undefined);
     setMinimumEdited(false);
     watched.current = undefined;
+  }
+  async function useAvailableShares() {
+    const context = balanceContext.current,
+      latest = await refresh();
+    if (
+      !latest ||
+      latest.owner !== context.owner ||
+      balanceContext.current.owner !== context.owner ||
+      balanceContext.current.epoch !== context.epoch
+    )
+      return;
+    if (latest.sharesRaw === undefined) {
+      setBalanceError(
+        new MierkhatError("ShareBalance", "service.unavailable"),
+      );
+      return;
+    }
+    invalidate();
+    setQuote(undefined);
+    watched.current = undefined;
+    setShares(formatAmount(latest.sharesRaw, bundle.shareDecimals));
   }
   function changeMode(v: "exit" | "deposit") {
     invalidate();
@@ -486,7 +554,7 @@ export function Workspace({
       if (!quote || quote.sharesRaw !== rawShares)
         throw new MierkhatError("QuoteRequired", "exit.empty");
       let currentQuote = quote;
-      if (Date.now() / 1000 - Number(currentQuote.timestamp) > 20) {
+      if (!isExitQuoteFresh(currentQuote.timestamp, Date.now())) {
         setWithdrawalStage("refreshing");
         currentQuote = await api.quote(owner, rawShares, bundle.epoch);
         if (g !== generation.current) return;
@@ -496,8 +564,7 @@ export function Workspace({
         setQuote(currentQuote);
       }
       setWithdrawalStage("preparing");
-      if (BigInt(min) > BigInt(currentQuote.receiveRaw))
-        throw new MierkhatError("Minimum", "exit.high_minimum");
+      if (BigInt(min) > BigInt(currentQuote.receiveRaw)) return;
       const l = await latestLedger(reader),
         floor = (v: string) => {
           const n = (BigInt(v) * (10000n - BigInt(movement))) / 10000n;
@@ -646,12 +713,11 @@ export function Workspace({
       location.assign("/receipt/" + r.hash);
     });
   }
-  const trusted = account?.funded && account.tokens.every((t) => t.trusted),
-    ready =
-      !!identity &&
-      !wrongNetwork &&
-      trusted &&
-      (mode !== "exit" || positionSelected),
+  const currentAccount = !wrongNetwork && account?.owner === owner ? account : undefined,
+    trusted =
+      currentAccount?.funded &&
+      currentAccount.tokens.every((t) => t.trusted),
+    ready = !!identity && trusted && (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
   return (
     <main id="main" className="workspace wrap">
@@ -1114,11 +1180,34 @@ export function Workspace({
                             decimals={bundle.shareDecimals}
                             unit={t("app.shares_unit")}
                             disabled={!ready || busy}
-                            balanceRaw={account?.sharesRaw}
-                            hint={t("action.available") + " " + (account?.sharesRaw ? formatAmount(account.sharesRaw, bundle.shareDecimals) : t("common.unknown"))}
-                            action={<button type="button" className="text-button" disabled={!ready || busy || account?.sharesRaw === "0"} onClick={() => {
-                              invalidate(); resetQuoteState(); setShares(formatAmount(account!.sharesRaw!, bundle.shareDecimals));
-                            }}>{t("action.max")}</button>}
+                            balanceRaw={currentAccount?.sharesRaw}
+                            hint={
+                              t("action.available") +
+                              " " +
+                              (currentAccount?.sharesRaw !== undefined
+                                ? formatAmount(
+                                    currentAccount.sharesRaw,
+                                    bundle.shareDecimals,
+                                  ) +
+                                  " " +
+                                  t("app.shares_unit")
+                                : t("common.unknown"))
+                            }
+                            action={
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={
+                                  !ready ||
+                                  busy ||
+                                  balanceLoading ||
+                                  currentAccount?.sharesRaw === "0"
+                                }
+                                onClick={() => void useAvailableShares()}
+                              >
+                                {t("action.max")}
+                              </button>
+                            }
                           />
                           <div
                             className="withdrawal-presets"
@@ -1132,15 +1221,20 @@ export function Workspace({
                                 disabled={
                                   !ready ||
                                   busy ||
-                                  !account?.sharesRaw ||
-                                  account.sharesRaw === "0"
+                                  balanceLoading ||
+                                  !currentAccount?.sharesRaw ||
+                                  currentAccount.sharesRaw === "0"
                                 }
                                 onClick={() => {
+                                  if (percent === 100) {
+                                    void useAvailableShares();
+                                    return;
+                                  }
                                   invalidate();
                                   resetQuoteState();
                                   setShares(
                                     sharePreset(
-                                      account!.sharesRaw!,
+                                      currentAccount!.sharesRaw!,
                                       percent,
                                       bundle.shareDecimals,
                                     ),
@@ -1242,9 +1336,6 @@ export function Workspace({
                           <div className="quote-heading">
                             <ShieldCheck {...icon} />
                             <h3>{t("exit.route")}</h3>
-                            <span>
-                              {t("exit.quote_time", { ledger: quote.ledger })}
-                            </span>
                           </div>
                           <RedemptionOutput bundle={bundle} />
                           <WithdrawalQuoteUnits
@@ -1253,6 +1344,11 @@ export function Workspace({
                             feeCeilingStroops={bundle.feeCeilingStroops}
                             outputDecimals={settlement.decimals}
                             outputSymbol={settlement.symbol}
+                          />
+                          <SettlementBreakdown
+                            quote={quote}
+                            bundle={bundle}
+                            feeCeilingStroops={bundle.feeCeilingStroops}
                           />
                           <details className="internal-quote-details">
                             <summary>
@@ -1317,6 +1413,15 @@ export function Workspace({
                             maximumRaw={quote.receiveRaw} disabled={busy || sizeMode === "target"}
                             hint={t("exit.minimum_note")}
                           />
+                          {minimumUnreachable && (
+                            <p
+                              className="quote-freshness minimum-unreachable"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {t("exit.minimum_unreachable")}
+                            </p>
+                          )}
                           <WatchButton
                             owner={owner!}
                             bundle={bundle}
@@ -1334,6 +1439,20 @@ export function Workspace({
                             movementBps={Number(movement)}
                             kind="exit"
                           />
+                          <p
+                            className="quote-freshness"
+                            data-fresh={quoteFresh}
+                            role="status"
+                            aria-live="polite"
+                          >
+                            {t(
+                              quoteFresh ? "exit.quote_age" : "exit.quote_stale",
+                              {
+                                age: quoteAge,
+                                ledger: quote.ledger,
+                              },
+                            )}
+                          </p>
                         </div>
                       )}
                       <div className="action-buttons withdrawal-navigation">

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, LoaderCircle, RefreshCw, Wallet, X } from "lucide-react";
 import { getFreighterAvailability } from "../wallet.js";
 import { t } from "../copy.js";
-import { ErrorNotice, icon } from "./Shared.js";
+import { ErrorNotice, errorMessage, icon } from "./Shared.js";
 export function WalletDialog({
   connecting,
   error,
@@ -21,13 +21,16 @@ export function WalletDialog({
         ? document.activeElement
         : null,
     ),
-    generation = useRef(0);
+    generation = useRef(0),
+    closed = useRef(false);
   const [availability, setAvailability] = useState<
     "checking" | "available" | "missing" | "unavailable"
   >("checking");
+  const [announcement, setAnnouncement] = useState("");
   function dismiss() {
     // The selector is going away: never let a detection answer that lands after
     // the dismissal update a dialog the person has already closed.
+    closed.current = true;
     generation.current++;
     onClose();
   }
@@ -35,18 +38,37 @@ export function WalletDialog({
     const current = ++generation.current;
     setAvailability("checking");
     const result = await getFreighterAvailability();
-    if (current === generation.current) setAvailability(result);
+    if (!closed.current && current === generation.current)
+      setAvailability(result);
   }
   useEffect(() => {
     const element = dialog.current!;
+    closed.current = false;
     element.showModal();
     void detect();
     return () => {
+      closed.current = true;
       generation.current++;
       element.close();
       if (opener.current?.isConnected) opener.current.focus();
     };
   }, []);
+  useEffect(() => {
+    if (closed.current) return;
+    setAnnouncement(
+      error
+        ? errorMessage(error)
+        : connecting
+          ? t("wallet.connecting")
+          : availability === "available"
+            ? t("wallet.available")
+            : availability === "missing"
+              ? t("wallet.missing")
+              : availability === "unavailable"
+                ? t("wallet.detection_failed")
+                : "",
+    );
+  }, [error, connecting, availability]);
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -97,7 +119,15 @@ export function WalletDialog({
       </div>
       <h2 id="wallet-dialog-title">{t("wallet.choose")}</h2>
       <p id="wallet-dialog-description">{t("wallet.choose_intro")}</p>
-      <ErrorNotice error={error} />
+      <p
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </p>
+      <ErrorNotice error={error} announce={false} />
       {availability === "missing" ? (
         <a
           className="wallet-option"
@@ -144,7 +174,7 @@ export function WalletDialog({
           )}
         </button>
       )}
-      <div className="wallet-dialog-status" role="status">
+      <div className="wallet-dialog-status">
         {connecting ? (
           <>
             <span className="wallet-progress">
