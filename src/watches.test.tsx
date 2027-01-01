@@ -19,7 +19,7 @@ beforeEach(() => {
   localStorage.clear(); vi.resetAllMocks();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const props = { owner: "owner", bundle: bundles[0]!, shares: "100", minimum: "10", kind: "exit" as const };
 it("serializes concurrent admissions, preserves both capabilities and ignores duplicate clicks", async () => {
   let resolve!: (v: unknown) => void;
@@ -55,9 +55,9 @@ it("reports blocked storage without exposing an access key in the UI or console"
   const key = "a".repeat(64);
   const href = location.href;
   localStorage.setItem("mierkhat.watches.v1", JSON.stringify([{ id: id(1), key }]));
-  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+  vi.stubGlobal("localStorage", { getItem() {
     throw new DOMException(`Storage blocked for ${key}`);
-  });
+  } });
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
   const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -76,7 +76,7 @@ it("shows initial alert loading and recovers a failed remove action", async () =
     .mockRejectedValueOnce(new MierkhatError("Unavailable", "service.unavailable", true));
   await act(() => root.render(createElement(Alerts)));
   expect(host.textContent).toContain(t("watch.loading"));
-  await act(async () => { resolve({watch:{id:id(1),epoch:props.bundle.epoch,kind:"exit",minimum_raw:"10",expires_at:new Date().toISOString(),observation:null},notifications:[]}); });
+  await act(async () => { resolve({watch:{id:id(1),epoch:props.bundle.epoch,kind:"exit",shares_raw:"100",movement_bps:50,minimum_raw:"10",expires_at:new Date().toISOString(),observation:null},notifications:[]}); });
   const remove = Array.from(host.querySelectorAll("button")).find(b => b.textContent === t("watch.remove"))!;
   await act(async () => remove.click());
   expect(remove.disabled).toBe(false);
