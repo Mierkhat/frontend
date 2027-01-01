@@ -134,7 +134,7 @@ export function Migration({
     const g = generation.current;
     if (owner && b)
       void api
-        .account(owner, b.epoch)
+        .account(owner, b.epoch, abort.current.signal)
         .then((a) => {
           if (g === generation.current) setAccount(a);
         })
@@ -179,6 +179,7 @@ export function Migration({
           b!.epoch,
           raw,
           50,
+          abort.current.signal,
         );
         if (!active || g !== generation.current) return;
         if (!isCurrentMigrationQuote(q, b!, owner!, raw)) {
@@ -246,7 +247,13 @@ export function Migration({
       try {
         const owner = assertOwner(),
           raw = parseAmount(shares, b!.shareDecimals);
-        const q = await api.migrationQuote(owner, b!.epoch, raw, 50);
+        const q = await api.migrationQuote(
+          owner,
+          b!.epoch,
+          raw,
+          50,
+          abort.current.signal,
+        );
         if (g !== generation.current) return;
         if (!isCurrentMigrationQuote(q, b!, owner, raw)) {
           throw new MierkhatError("QuoteMismatch", "service.unavailable");

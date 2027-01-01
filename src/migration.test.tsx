@@ -228,6 +228,7 @@ describe("Migration route guard: stale quote from a changed route", () => {
       bundleA.epoch,
       "1000000000",
       50,
+      expect.any(AbortSignal),
     );
     await act(() => button("Check this move")!.click());
     expect(amountInput.value).toBe("100");
@@ -237,6 +238,7 @@ describe("Migration route guard: stale quote from a changed route", () => {
       bundleA.epoch,
       "1000000000",
       50,
+      expect.any(AbortSignal),
     );
     const reviewBtn = button("Review migration");
     expect(reviewBtn).not.toBeUndefined();

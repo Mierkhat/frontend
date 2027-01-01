@@ -66,6 +66,7 @@ export function App() {
   const reportChunkFailure = useCallback(() => setChunkFailed(true), []);
   const walletOpener = useRef<HTMLElement | null>(null);
   const networkGeneration = useRef(0),
+    networkAbort = useRef<AbortController | undefined>(undefined),
     networkRequest = useRef<Promise<void> | undefined>(undefined),
     networkSnapshot = useRef<NetworkState | undefined>(undefined);
   const connectionGeneration = useRef(0),
@@ -82,13 +83,18 @@ export function App() {
       return Promise.resolve();
     }
     if (networkRequest.current && !force) return networkRequest.current;
-    if (force) networkGeneration.current++;
+    if (force) {
+      networkGeneration.current++;
+      networkAbort.current?.abort();
+    }
     const generation = networkGeneration.current;
+    const abort = new AbortController();
+    networkAbort.current = abort;
     setNetworkStatus("checking");
     const request = (async () => {
       try {
-        const next = await api.network();
-        if (generation !== networkGeneration.current) return;
+        const next = await api.network(abort.signal);
+        if (generation !== networkGeneration.current || abort.signal.aborted) return;
         networkSnapshot.current = next;
         setNetwork(next);
         setNetworkError(undefined);
@@ -98,7 +104,8 @@ export function App() {
             : "fresh",
         );
       } catch (e) {
-        if (generation !== networkGeneration.current) return;
+        if (generation !== networkGeneration.current || abort.signal.aborted)
+          return;
         setNetworkError(e);
         setNetworkStatus(
           document.visibilityState === "hidden" || !navigator.onLine
@@ -111,6 +118,7 @@ export function App() {
     })();
     networkRequest.current = request;
     void request.finally(() => {
+      if (networkAbort.current === abort) networkAbort.current = undefined;
       if (networkRequest.current === request) networkRequest.current = undefined;
     });
     return request;
@@ -147,6 +155,8 @@ export function App() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", updateNetworkCheck);
       networkGeneration.current++;
+      networkAbort.current?.abort();
+      networkAbort.current = undefined;
       networkRequest.current = undefined;
     };
   }, [refresh, path]);
@@ -450,16 +460,18 @@ function SharedReview({
     }>();
   useEffect(() => {
     let active = true;
+    const abort = new AbortController();
     void api
-      .review(id)
+      .review(id, "testnet", abort.signal)
       .then((r) => {
         if (active) setReview(r);
       })
       .catch((e) => {
-        if (active) setError(e);
+        if (active && !abort.signal.aborted) setError(e);
       });
     return () => {
       active = false;
+      abort.abort();
     };
   }, [id]);
   const bundle = knownDeployments

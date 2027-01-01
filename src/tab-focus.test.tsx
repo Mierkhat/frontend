@@ -257,7 +257,7 @@ it("uses the selected owner's latest vault balance for Max, not a delayed prior 
 
   expect(host.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!.value)
     .toBe("2.5");
-  expect(api.account).toHaveBeenNthCalledWith(3, nextOwner, nextBundle.epoch);
+  expect(api.account).toHaveBeenNthCalledWith(3, nextOwner, nextBundle.epoch, expect.any(AbortSignal));
 });
 
 it("keeps a typed minimum and clears the old quote when Max refreshes shares", async () => {

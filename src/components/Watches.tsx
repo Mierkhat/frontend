@@ -93,7 +93,7 @@ export function WatchButton({
           let access: WatchAccess[];
           try { access = readWatchAccess(); storeAccess(access); }
           catch { throw new MierkhatError("WatchStorage", "watch.storage"); }
-          const watches = await Promise.all(access.map(readWatch));
+          const watches = await Promise.all(access.map((entry) => readWatch(entry)));
           if (watches.some(
             ({ watch }) =>
               watch.owner === owner &&
@@ -181,8 +181,14 @@ interface WatchObservation {
   ledger?: number;
   estimatedRaw?: string;
 }
-export async function readWatch(a: WatchAccess): Promise<WatchState> {
-  return request<WatchState>("/watches/" + a.id, undefined, {
-    "X-Watch-Key": a.key,
-  });
+export async function readWatch(
+  a: WatchAccess,
+  signal?: AbortSignal,
+): Promise<WatchState> {
+  return request<WatchState>(
+    "/watches/" + a.id,
+    undefined,
+    { "X-Watch-Key": a.key },
+    signal,
+  );
 }

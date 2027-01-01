@@ -434,7 +434,7 @@ describe("Receipt verification visibility (#94)", () => {
     );
     expect(host.textContent).toContain(t("activity.unknown_state"));
     expect(host.textContent).not.toContain(t("withdrawal.confirmed"));
-    expect(vi.mocked(api.status)).toHaveBeenCalledWith(PUBLIC_HASH);
+    expect(vi.mocked(api.status)).toHaveBeenCalledWith(PUBLIC_HASH, undefined, expect.any(AbortSignal));
     expect(host.textContent).not.toContain(PUBLIC_OWNER);
   });
 });
