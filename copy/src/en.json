@@ -254,6 +254,7 @@
   "workspace.exit": "Withdraw and swap",
   "workspace.deposit": "Deposit tokens",
   "workspace.portfolio": "Your vault position",
+  "workspace.clear_draft": "Clear draft",
   "workspace.load": "Connect to read your balance",
   "workspace.shares": "Shares you hold",
   "workspace.tokens": "Tokens in your wallet",

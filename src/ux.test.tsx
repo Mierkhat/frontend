@@ -286,3 +286,32 @@ it("keeps the deposit form and shows retry guidance when testnet funding is rate
   expect(fundBtnAfter).toBeTruthy();
   expect(fundBtnAfter.disabled).toBe(false);
 });
+
+it("clears only the unsigned deposit draft and keeps saved recovery intact", async () => {
+  const bundle = bundles[0]!;
+  const owner = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  const hash = "ab".repeat(32);
+  const key = `mierkhat.pending.testnet.${hash}`;
+  localStorage.setItem(key, JSON.stringify({ hash }));
+  vi.mocked(api.account).mockResolvedValue({
+    owner, funded: true, sharesRaw: "0",
+    tokens: bundle.tokens.map(token => ({ address: token.address, balanceRaw: "10000000", trusted: true })),
+  } as unknown as AccountState);
+  await act(() => root.render(createElement(Workspace, {
+    bundle, connect: async () => {}, disconnect: () => {}, mode: "deposit",
+    onModeChange: () => {}, identity: { address: owner, networkPassphrase: bundle.networkPassphrase },
+  })));
+  const amount = host.querySelector("input")!;
+  const edit = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amount, value);
+    amount.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await edit("2.5");
+  expect(amount.value).toBe("2.5");
+  const clear = Array.from(host.querySelectorAll("button")).find(button => button.textContent === t("workspace.clear_draft"))!;
+  await act(() => clear.click());
+  expect(amount.value).toBe("");
+  expect(localStorage.getItem(key)).toBe(JSON.stringify({ hash }));
+  await edit("3.0");
+  expect(amount.value).toBe("3.0");
+});
