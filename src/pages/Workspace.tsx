@@ -734,11 +734,35 @@ export function Workspace({
     });
   }
   const currentAccount = !wrongNetwork && account?.owner === owner ? account : undefined,
+    setupBlocker = !currentAccount || balanceError
+      ? undefined
+      : currentAccount.funded === false
+        ? "funding"
+        : currentAccount.funded && currentAccount.tokens.some(token => token.trusted === false)
+          ? "trustline"
+          : undefined,
     trusted =
       currentAccount?.funded &&
       currentAccount.tokens.every((t) => t.trusted),
     ready = !!identity && trusted && (mode !== "exit" || positionSelected),
     displayReview = !!review || !!setup;
+  const setupNotice = setupBlocker && (
+    <p className="notice">
+      <a href="#wallet-tools">
+        {t(setupBlocker === "funding" ? "withdrawal.setup_needed_funding" : "withdrawal.setup_needed_trustline")}
+      </a>
+    </p>
+  );
+  const setupGuidance = mode === "exit" && (
+    <>
+      {setupBlocker && (
+        <p className="notice" role="status">
+          {t(setupBlocker === "funding" ? "withdrawal.next_step_funding" : "withdrawal.next_step_trustline")}
+        </p>
+      )}
+      <p className="fine-print">{t("withdrawal.next_step_restore")}</p>
+    </>
+  );
   return (
     <main id="main" className="workspace wrap">
       <div className="workspace-title">
@@ -1047,12 +1071,8 @@ export function Workspace({
                 >
                   <section className="withdrawal-selection-next">
                   <p>{t("withdrawal.selection_intro")}</p>
-                  {!account && <Busy label={t("withdrawal.checking_wallet")} />}
-                  {account && !trusted && (
-                    <p className="notice">
-                      <a href="#wallet-tools">{t("withdrawal.setup_needed")}</a>
-                    </p>
-                  )}
+                  {!currentAccount && !balanceError && <Busy label={t("withdrawal.checking_wallet")} />}
+                  {setupNotice}
                   <div className="action-buttons">
                     <button
                       className="button"
@@ -1067,10 +1087,11 @@ export function Workspace({
                 <details
                   className="workspace-extras"
                   id="wallet-tools"
-                  open={!!account && !trusted}
+                  open={!!setupBlocker}
                 >
                   <summary>{t("withdrawal.tools")}</summary>
                   <p>{t("withdrawal.tools_note")}</p>
+                  {setupGuidance}
                   <div className="setup-actions">
                     <button
                       className="button secondary small"
@@ -1149,7 +1170,7 @@ export function Workspace({
                         })
                       : t("deposit.intro")}
                   </p>
-                  {account && !trusted && (
+                  {mode === "exit" ? setupNotice : account && !trusted && (
                     <p className="notice">
                       <a href="#wallet-tools">{t("withdrawal.setup_needed")}</a>
                     </p>
@@ -1539,10 +1560,11 @@ export function Workspace({
                 <details
                   className="workspace-extras"
                   id="wallet-tools"
-                  open={!!account && !trusted}
+                  open={mode === "exit" ? !!setupBlocker : !!account && !trusted}
                 >
                   <summary>{t("withdrawal.tools")}</summary>
                   <p>{t("withdrawal.tools_note")}</p>
+                  {setupGuidance}
                   <section className="setup-strip">
                     <div>
                       <h2>{t("setup.heading")}</h2>

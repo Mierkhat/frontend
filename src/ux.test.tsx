@@ -315,3 +315,33 @@ it("clears only the unsigned deposit draft and keeps saved recovery intact", asy
   await edit("3.0");
   expect(amount.value).toBe("3.0");
 });
+
+it("waits for a known wallet before distinguishing funding, trustlines and restoration", async () => {
+  const bundle = bundles[0]!;
+  const owner = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  const base = {
+    owner, funded: false, sharesRaw: "0",
+    tokens: bundle.tokens.map(token => ({ address: token.address, balanceRaw: "0", trusted: false })),
+  } as unknown as AccountState;
+  let resolveAccount!: (account: AccountState) => void;
+  vi.mocked(api.account).mockImplementationOnce(() => new Promise(resolve => { resolveAccount = resolve; }));
+  await act(() => root.render(createElement(Workspace, {
+    bundle, connect: async () => {}, disconnect: () => {}, mode: "exit", onModeChange: () => {},
+    identity: { address: owner, networkPassphrase: bundle.networkPassphrase },
+  })));
+  expect(host.textContent).toContain(t("withdrawal.checking_wallet"));
+  expect(host.querySelector('a[href="#wallet-tools"]')).toBeNull();
+  expect(host.querySelector("details.workspace-extras[open]")).toBeNull();
+  await act(async () => { resolveAccount(base); });
+  expect(host.textContent).toContain(t("withdrawal.setup_needed_funding"));
+  expect(host.textContent).toContain(t("withdrawal.next_step_funding"));
+  expect(host.textContent).not.toContain(t("withdrawal.next_step_trustline"));
+  vi.mocked(api.account).mockResolvedValueOnce({ ...base, funded: true });
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("workspace.refresh")}"]`)!.click());
+  expect(host.textContent).toContain(t("withdrawal.setup_needed_trustline"));
+  expect(host.textContent).toContain(t("withdrawal.next_step_trustline"));
+  expect(host.textContent).not.toContain(t("withdrawal.next_step_funding"));
+  expect(host.textContent).toContain(t("withdrawal.next_step_restore"));
+  expect(host.textContent).toContain(t("restore.maintenance"));
+  expect(host.textContent).not.toContain(t("review.heading"));
+});
