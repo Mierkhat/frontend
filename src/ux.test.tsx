@@ -14,7 +14,7 @@ import { Home } from "./pages/Home.js";
 import { t } from "./copy.js";
 vi.mock("./api.js", async importOriginal => {
   const real = await importOriginal<typeof import("./api.js")>();
-  return { ...real, api: { ...real.api, account: vi.fn(), fund: vi.fn() } };
+  return { ...real, api: { ...real.api, account: vi.fn(), fund: vi.fn(), faucet: vi.fn() } };
 });
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -344,4 +344,45 @@ it("waits for a known wallet before distinguishing funding, trustlines and resto
   expect(host.textContent).toContain(t("withdrawal.next_step_restore"));
   expect(host.textContent).toContain(t("restore.maintenance"));
   expect(host.textContent).not.toContain(t("review.heading"));
+});
+
+it.each(["deposit", "exit"] as const)("shows independent faucet progress in %s without claiming delivery", async mode => {
+  const bundle = bundles[0]!;
+  const address = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  const hash = "ab".repeat(32);
+  vi.mocked(api.account).mockImplementation(async owner => ({
+    owner, funded: true, sharesRaw: "0",
+    tokens: bundle.tokens.map(token => ({ address: token.address, balanceRaw: "0", trusted: true })),
+  } as unknown as AccountState));
+  let resolveFaucet!: (value: Awaited<ReturnType<typeof api.faucet>>) => void;
+  vi.mocked(api.faucet).mockImplementationOnce(() => new Promise(resolve => { resolveFaucet = resolve; }));
+  const render = (owner: string) => act(() => root.render(createElement(Workspace, {
+    bundle, connect: async () => {}, disconnect: () => {}, mode, onModeChange: () => {},
+    identity: { address: owner, networkPassphrase: bundle.networkPassphrase },
+  })));
+  await render(address);
+  const tools = host.querySelector<HTMLDetailsElement>("details.workspace-extras")!;
+  tools.open = true;
+  const request = Array.from(tools.querySelectorAll("button")).find(button => button.textContent!.includes(t("setup.faucet")))!;
+  const amount = host.querySelector<HTMLInputElement>('input[inputmode="decimal"]');
+  if (mode === "deposit") await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amount, "1.25");
+    amount!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => request.click());
+  expect(request.disabled).toBe(true);
+  expect(tools.textContent).toContain(t("faucet.progress_requesting"));
+  expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${t("workspace.refresh")}"]`)!.disabled).toBe(false);
+  if (mode === "exit") await render("different-owner");
+  await act(async () => { resolveFaucet({ hash, amounts: [{ symbol: "USDC", amount: "54321" }] }); });
+  expect(host.textContent).not.toContain("54321");
+  const receipt = host.querySelector(`a[href="/receipt/${hash}"]`);
+  if (mode === "exit") {
+    expect(receipt).toBeNull();
+    expect(host.textContent).not.toContain(t("faucet.progress_requesting"));
+  } else {
+    expect(receipt).toBeTruthy();
+    expect(tools.textContent).toContain(t("faucet.progress_submitted"));
+    expect(amount!.value).toBe("1.25");
+  }
 });

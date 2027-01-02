@@ -20,6 +20,7 @@ import {
   ExitController,
   createExitDraft,
   formatAmount,
+  hashSchema,
   parseAmount,
   rawAmount,
   latestLedger,
@@ -713,26 +714,49 @@ export function Workspace({
       setSigning(false);
     }
   }
+  const [faucetRequest, setFaucetRequest] = useState<
+    | { stage: "requesting" }
+    | { stage: "submitted"; hash: string }
+    | { stage: "error"; error: unknown }
+  >();
+  const faucetGeneration = useRef(0);
+  useEffect(() => {
+    setFaucetRequest(undefined);
+    return () => { faucetGeneration.current++; };
+  }, [identityKey, bundle.epoch]);
   async function faucet() {
-    await work(async () => {
-      const owner = assertAccount(),
-        r = await api.faucet(owner, bundle.epoch),
-        record: RecoveryRecord = {
-          environment: "testnet",
-          epoch: bundle.epoch,
-          hash: r.hash,
-          intentHash: "",
-          kind: "faucet",
-          owner,
-          createdAt: new Date().toISOString(),
-        };
+    if (faucetRequest?.stage === "requesting") return;
+    const request = ++faucetGeneration.current;
+    setFaucetRequest({ stage: "requesting" });
+    try {
+      const owner = assertAccount();
+      const result = await api.faucet(owner, bundle.epoch);
+      const hash = hashSchema.parse(result.hash);
+      const record: RecoveryRecord = {
+        environment: "testnet",
+        epoch: bundle.epoch,
+        hash,
+        intentHash: "",
+        kind: "faucet",
+        owner,
+        createdAt: new Date().toISOString(),
+      };
       try {
         rememberPending(record, localStorage);
       } catch {}
-      allowReceiptNavigation();
-      location.assign("/receipt/" + r.hash);
-    });
+      if (faucetGeneration.current === request) setFaucetRequest({ stage: "submitted", hash });
+    } catch (error) {
+      if (faucetGeneration.current === request) setFaucetRequest({ stage: "error", error });
+    }
   }
+  const faucetProgress = faucetRequest?.stage === "requesting" ? (
+    <p className="notice" role="status">{t("faucet.progress_requesting")}</p>
+  ) : faucetRequest?.stage === "submitted" ? (
+    <p className="notice" role="status">
+      {t("faucet.progress_submitted")}{" "}
+      <a href={"/receipt/" + faucetRequest.hash}>{t("faucet.view_receipt")} {shorten(faucetRequest.hash)}</a>
+    </p>
+  ) : faucetRequest?.stage === "error" ? <ErrorNotice error={faucetRequest.error} /> : null;
   const currentAccount = !wrongNetwork && account?.owner === owner ? account : undefined,
     setupBlocker = !currentAccount || balanceError
       ? undefined
@@ -1114,12 +1138,13 @@ export function Workspace({
                     </button>
                     <button
                       className="button secondary small"
-                      disabled={busy || !trusted}
+                      disabled={busy || !trusted || faucetRequest?.stage === "requesting"}
                       onClick={() => void faucet()}
                     >
                       {t("setup.faucet")}
                     </button>
                   </div>
+                  {faucetProgress}
                   <details className="maintenance">
                     <summary>{t("restore.maintenance")}</summary>
                     <p>{t("restore.body")}</p>
@@ -1598,13 +1623,14 @@ export function Workspace({
                       </button>
                       <button
                         className="button secondary small"
-                        disabled={busy || !trusted}
+                        disabled={busy || !trusted || faucetRequest?.stage === "requesting"}
                         onClick={() => void faucet()}
                       >
                         {t("setup.faucet")}
                         <ArrowUpRight {...icon} />
                       </button>
                     </div>
+                    {faucetProgress}
                     <p className="fine-print">{t("setup.faucet_note")}</p>
                   </section>
                   <details className="maintenance">
