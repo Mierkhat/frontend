@@ -387,6 +387,18 @@ export function Workspace({
     resetQuoteState();
     setStep(0);
   }
+  function clearDraft() {
+    if (unsent || prompt.current || busyRef.current || balanceLoading || review || setup) return;
+    invalidate();
+    if (mode === "deposit") {
+      setAmounts(bundle.profile.assets.map(() => ""));
+      return;
+    }
+    resetQuoteState();
+    setShares("");
+    setTarget("");
+    setMinimum("");
+  }
   async function work(fn: () => Promise<void>) {
     if (prompt.current) return;
     const id = ++workId.current;
@@ -1114,9 +1126,21 @@ export function Workspace({
                   }
                   tabIndex={0}
                 >
-                  <h2 id={editorId + "-heading"} tabIndex={-1}>
-                    {t(mode === "exit" ? "exit.heading" : "deposit.heading")}
-                  </h2>
+                  <div className="section-head">
+                    <h2 id={editorId + "-heading"} tabIndex={-1}>
+                      {t(mode === "exit" ? "exit.heading" : "deposit.heading")}
+                    </h2>
+                    {!signing && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy || balanceLoading}
+                        onClick={clearDraft}
+                      >
+                        {t("workspace.clear_draft")}
+                      </button>
+                    )}
+                  </div>
                   <p className="muted">
                     {mode === "exit"
                       ? t("exit.intro", {
